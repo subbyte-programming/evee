@@ -1,0 +1,1674 @@
+<?php
+
+use App\Models\User;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+
+Route::prefix('v1')->group(function () {
+    Route::get('/health', fn () => response()->json([
+        'status' => 'ok',
+        'application' => 'EVEE Service Center',
+    ]));
+    Route::get('/categories', fn () => response()->json([
+        'data' => DB::table('product_categories')->where('active', true)->orderBy('name')->get(),
+    ]));
+    Route::get('/cms/home', fn () => response()->json([
+        'data' => DB::table('cms_sections')->where('active', true)->get()->map(function ($section) {
+            $section->payload = $section->payload ? json_decode($section->payload, true) : null;
+            return $section;
+        }),
+    ]));
+    Route::get('/products/{id}', function (int $id) {
+        $product = DB::table('products')->where('id', $id)->where('active', true)->first();
+        abort_unless($product, 404);
+        $product->category = $product->product_category_id
+            ? DB::table('product_categories')->where('id', $product->product_category_id)->first()
+            : null;
+        $product->reviews = DB::table('product_reviews')
+            ->where('product_id', $id)->where('status', 'approved')->orderByDesc('id')->limit(20)->get();
+        $product->related = DB::table('products')
+            ->where('active', true)->where('id', '!=', $id)
+            ->when($product->product_category_id, fn ($query) => $query->where('product_category_id', $product->product_category_id))
+            ->limit(6)->get();
+        return response()->json(['data' => $product]);
+    });
+    Route::get('/search', function (Request $request) {
+        $query = trim((string) $request->query('q', ''));
+        $products = DB::table('products')
+            ->where('active', true)
+            ->when($query !== '', fn ($builder) => $builder->where(function ($sub) use ($query) {
+                $sub->where('name', 'like', "%{$query}%")
+                    ->orWhere('description', 'like', "%{$query}%")
+                    ->orWhere('sku', 'like', "%{$query}%");
+            }))
+            ->when($request->query('category_id'), fn ($builder, $category) => $builder->where('product_category_id', $category))
+            ->when($request->query('min_price'), fn ($builder, $price) => $builder->where('price', '>=', $price))
+            ->when($request->query('max_price'), fn ($builder, $price) => $builder->where('price', '<=', $price))
+            ->when($request->query('in_stock') === '1', fn ($builder) => $builder->where('stock', '>', 0))
+            ->when($request->query('sort') === 'price_asc', fn ($builder) => $builder->orderBy('price'))
+            ->when($request->query('sort') === 'price_desc', fn ($builder) => $builder->orderByDesc('price'))
+            ->when($request->query('sort') === 'newest', fn ($builder) => $builder->orderByDesc('id'))
+            ->when(! $request->query('sort'), fn ($builder) => $builder->orderByDesc('id'))
+            ->paginate((int) $request->query('per_page', 12));
+        return response()->json(['data' => $products]);
+    });
+    Route::middleware('auth:sanctum')->get('/admin/dashboard', function (Request $request) {
+        $role = DB::table('roles')->where('id', $request->user()->role_id)->value('name');
+        abort_unless($role === 'admin', 403);
+        $customerRoles = DB::table('roles')->where('name', 'customer')->pluck('id');
+        return response()->json(['data' => [
+            'customers' => DB::table('users')->whereIn('role_id', $customerRoles)->count(),
+            'bookings' => DB::table('appointments')->count(),
+            'pending_bookings' => DB::table('appointments')->where('status', 'pending')->count(),
+            'confirmed_bookings' => DB::table('appointments')->where('status', 'confirmed')->count(),
+            'completed_jobs' => DB::table('appointments')->where('status', 'completed')->count(),
+            'technicians' => DB::table('technicians')->where('active', true)->count(),
+            'products' => DB::table('products')->count(),
+            'low_stock_products' => DB::table('products')->whereColumn('stock', '<=', 'minimum_stock')->count(),
+            'orders' => DB::table('orders')->count(),
+            'revenue' => DB::table('payments')->where('status', 'verified')->sum('amount'),
+            'total_sales' => (float) DB::table('orders')->sum('total'),
+            'todays_sales' => (float) DB::table('orders')->whereDate('created_at', today())->sum('total'),
+            'monthly_sales' => (float) DB::table('orders')->whereYear('created_at', now()->year)->whereMonth('created_at', now()->month)->sum('total'),
+            'total_orders' => DB::table('orders')->count(),
+            'total_purchases' => (float) DB::table('purchases')->sum('total'),
+            'total_expenses' => (float) DB::table('expenses')->sum('amount'),
+            'outstanding_payments' => (float) DB::table('orders')->sum(DB::raw('total - paid_amount')),
+            'inventory_value' => (float) DB::table('products')->sum(DB::raw('stock * price')),
+            'service_bookings' => DB::table('appointments')->count(),
+            'completed_services' => DB::table('appointments')->where('status', 'completed')->count(),
+        ]]);
+    });
+
+    Route::post('/auth/register', function (Request $request) {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'email', 'max:255', 'unique:users,email'],
+            'phone' => ['nullable', 'string', 'max:30', 'unique:users,phone'],
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
+        ]);
+        $roleId = DB::table('roles')->where('name', 'customer')->value('id');
+        $user = User::create([
+            'name' => $data['name'],
+            'email' => $data['email'],
+            'phone' => $data['phone'] ?? null,
+            'role_id' => $roleId,
+            'password' => Hash::make($data['password']),
+        ]);
+        DB::table('customers')->insert([
+            'user_id' => $user->id,
+            'full_name' => $data['name'],
+            'phone' => $data['phone'] ?? '',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('notifications')->insert([
+            'user_id' => $user->id,
+            'type' => 'registration_completed',
+            'message' => 'Welcome to EVEE. Your customer account is ready.',
+            'read' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        return response()->json([
+            'data' => [
+                'user' => $user,
+                'token' => $user->createToken('customer')->plainTextToken,
+            ],
+        ], 201);
+    });
+
+    Route::post('/auth/login', function (Request $request) {
+        $data = $request->validate([
+            'email' => ['required', 'email'],
+            'password' => ['required', 'string'],
+        ]);
+        $user = User::where('email', $data['email'])->first();
+        if (! $user || ! Hash::check($data['password'], $user->password)) {
+            throw ValidationException::withMessages(['email' => 'The supplied credentials are incorrect.']);
+        }
+        return response()->json(['data' => [
+            'user' => $user,
+            'token' => $user->createToken('login')->plainTextToken,
+        ]]);
+    });
+
+    Route::get('/services', fn () => response()->json([
+        'data' => DB::table('services')->where('active', true)->get(),
+    ]));
+    Route::get('/services/{id}', fn (int $id) => response()->json([
+        'data' => DB::table('services')->where('id', $id)->where('active', true)->first(),
+    ]));
+    Route::get('/bookings/availability', function (Request $request) {
+        $data = $request->validate([
+            'date' => ['required', 'date', 'after_or_equal:today'],
+        ]);
+        $slots = ['09:00', '10:30', '12:00', '14:00', '16:00'];
+        $booked = DB::table('appointments')
+            ->where('preferred_date', $data['date'])
+            ->whereNotIn('status', ['cancelled', 'completed'])
+            ->pluck('preferred_time')
+            ->map(fn ($time) => substr((string) $time, 0, 5))
+            ->all();
+        return response()->json(['data' => [
+            'date' => $data['date'],
+            'available_slots' => array_values(array_diff($slots, $booked)),
+        ]]);
+    });
+    Route::get('/products', fn (Request $request) => response()->json([
+        'data' => DB::table('products')
+            ->where('active', true)
+            ->when($request->query('search'), fn ($query, $search) => $query->where('name', 'like', "%{$search}%"))
+            ->paginate((int) $request->query('per_page', 12)),
+    ]));
+
+    Route::post('/bookings', function (Request $request) {
+        $data = $request->validate([
+            'customer_name' => ['required', 'string', 'max:255'],
+            'phone' => ['required', 'string', 'max:30'],
+            'email' => ['nullable', 'email', 'max:255'],
+            'address' => ['nullable', 'string', 'max:500'],
+            'service_id' => ['required', 'integer', 'exists:services,id'],
+            'scooter_model' => ['required', 'string', 'max:255'],
+            'registration_number' => ['nullable', 'string', 'max:100'],
+            'problem_description' => ['nullable', 'string', 'max:3000'],
+            'preferred_date' => ['required', 'date', 'after_or_equal:today'],
+            'preferred_time' => ['required', 'date_format:H:i'],
+        ]);
+        $conflict = DB::table('appointments')
+            ->where('preferred_date', $data['preferred_date'])
+            ->where('preferred_time', $data['preferred_time'])
+            ->whereNotIn('status', ['cancelled', 'completed'])
+            ->exists();
+        if ($conflict) {
+            throw ValidationException::withMessages(['preferred_time' => 'This appointment slot is already booked.']);
+        }
+        $reference = 'EV-' . strtoupper(bin2hex(random_bytes(4)));
+        $customerId = $request->user()
+            ? DB::table('customers')->where('user_id', $request->user()->id)->value('id')
+            : null;
+        $id = DB::table('appointments')->insertGetId([
+            ...$data,
+            'customer_id' => $customerId,
+            'reference' => $reference,
+            'status' => 'pending',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        return response()->json(['data' => DB::table('appointments')->where('id', $id)->first()], 201);
+    });
+
+    Route::post('/service-tracking', function (Request $request) {
+        $data = $request->validate([
+            'booking_id' => ['required', 'string'],
+            'phone' => ['required', 'string'],
+        ]);
+        $booking = DB::table('appointments')
+            ->where('reference', $data['booking_id'])
+            ->where('phone', $data['phone'])
+            ->first();
+        if (! $booking) {
+            throw ValidationException::withMessages(['booking_id' => 'Booking was not found for the supplied phone number.']);
+        }
+        return response()->json(['data' => $booking]);
+    });
+
+    Route::post('/contact', function (Request $request) {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'email', 'max:255'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'message' => ['required', 'string', 'max:5000'],
+        ]);
+        $id = DB::table('contact_messages')->insertGetId([
+            ...$data,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        return response()->json(['data' => ['id' => $id]], 201);
+    });
+
+    Route::get('/cart', function (Request $request) {
+        $data = $request->validate(['session_id' => ['required', 'string', 'max:100']]);
+        $cart = DB::table('carts')->where('session_id', $data['session_id'])->first();
+        $items = $cart ? DB::table('cart_items')
+            ->join('products', 'products.id', '=', 'cart_items.product_id')
+            ->where('cart_items.cart_id', $cart->id)
+            ->select(
+                'cart_items.id',
+                'cart_items.product_id',
+                'cart_items.quantity',
+                'cart_items.unit_price',
+                'products.name',
+                'products.sku',
+                'products.stock',
+                'products.active',
+                'products.price as current_price'
+            )->get() : collect();
+        $subtotalCents = $items->sum(fn ($item) => (int) round(((float) $item->current_price) * 100) * (int) $item->quantity);
+        return response()->json(['data' => [
+            'session_id' => $data['session_id'],
+            'items' => $items,
+            'subtotal' => number_format($subtotalCents / 100, 2, '.', ''),
+        ]]);
+    });
+
+    Route::post('/cart/items', function (Request $request) {
+        $data = $request->validate([
+            'session_id' => ['required', 'string', 'max:100'],
+            'product_id' => ['required', 'integer', 'exists:products,id'],
+            'quantity' => ['required', 'integer', 'min:1', 'max:100'],
+        ]);
+        $cart = DB::transaction(function () use ($data) {
+            $cart = DB::table('carts')->where('session_id', $data['session_id'])->lockForUpdate()->first();
+            $cartId = $cart ? $cart->id : DB::table('carts')->insertGetId([
+                'session_id' => $data['session_id'],
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $product = DB::table('products')->where('id', $data['product_id'])->where('active', true)->lockForUpdate()->first();
+            abort_unless($product, 422);
+            $existing = DB::table('cart_items')->where('cart_id', $cartId)->where('product_id', $data['product_id'])->first();
+            $nextQuantity = (int) ($existing->quantity ?? 0) + (int) $data['quantity'];
+            if ($nextQuantity > (int) $product->stock) {
+                throw ValidationException::withMessages(['quantity' => 'Requested quantity exceeds available stock.']);
+            }
+            if ($existing) {
+                DB::table('cart_items')->where('id', $existing->id)->update([
+                    'quantity' => $nextQuantity,
+                    'unit_price' => $product->price,
+                    'updated_at' => now(),
+                ]);
+            } else {
+                DB::table('cart_items')->insert([
+                    'cart_id' => $cartId,
+                    'product_id' => $data['product_id'],
+                    'quantity' => $nextQuantity,
+                    'unit_price' => $product->price,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+            return $cartId;
+        });
+        return response()->json(['data' => ['cart_id' => $cart, 'session_id' => $data['session_id']]], 201);
+    });
+
+    Route::put('/cart/items/{id}', function (Request $request, int $id) {
+        $data = $request->validate([
+            'session_id' => ['required', 'string', 'max:100'],
+            'quantity' => ['required', 'integer', 'min:1', 'max:100'],
+        ]);
+        DB::transaction(function () use ($data, $id) {
+            $cart = DB::table('carts')->where('session_id', $data['session_id'])->first();
+            abort_unless($cart, 404);
+            $item = DB::table('cart_items')->where('id', $id)->where('cart_id', $cart->id)->lockForUpdate()->first();
+            abort_unless($item, 404);
+            $product = DB::table('products')->where('id', $item->product_id)->where('active', true)->lockForUpdate()->first();
+            abort_unless($product, 422);
+            if ($data['quantity'] > (int) $product->stock) {
+                throw ValidationException::withMessages(['quantity' => 'Requested quantity exceeds available stock.']);
+            }
+            DB::table('cart_items')->where('id', $id)->update([
+                'quantity' => $data['quantity'],
+                'unit_price' => $product->price,
+                'updated_at' => now(),
+            ]);
+        });
+        return response()->json(['message' => 'Cart updated']);
+    });
+
+    Route::delete('/cart/items/{id}', function (Request $request, int $id) {
+        $data = $request->validate(['session_id' => ['required', 'string', 'max:100']]);
+        $cart = DB::table('carts')->where('session_id', $data['session_id'])->first();
+        abort_unless($cart, 404);
+        DB::table('cart_items')->where('id', $id)->where('cart_id', $cart->id)->delete();
+        return response()->json(['message' => 'Cart item removed']);
+    });
+
+    Route::post('/orders/track', function (Request $request) {
+        $data = $request->validate([
+            'reference' => ['required', 'string', 'max:100'],
+            'phone' => ['required', 'string', 'max:30'],
+        ]);
+        $order = DB::table('orders')
+            ->where('reference', $data['reference'])
+            ->where('phone', $data['phone'])
+            ->first();
+        abort_unless($order, 404);
+        $order->items = DB::table('order_items')->join('products', 'products.id', '=', 'order_items.product_id')->where('order_items.order_id', $order->id)->select('order_items.*', 'products.name as product_name')->get();
+        $order->timeline = DB::table('order_status_histories')->where('order_id', $order->id)->orderBy('id')->get();
+        unset($order->address, $order->invoice_snapshot, $order->created_by);
+        return response()->json(['data' => $order]);
+    });
+
+    Route::post('/checkout', function (Request $request) {
+        $data = $request->validate([
+            'session_id' => ['required', 'string', 'max:100'],
+            'customer_name' => ['required', 'string', 'max:255'],
+            'email' => ['nullable', 'email', 'max:255'],
+            'phone' => ['required', 'string', 'max:30'],
+            'country' => ['required', 'string', 'max:100'],
+            'city' => ['required', 'string', 'max:100'],
+            'address' => ['required', 'string', 'max:1000'],
+            'postal_code' => ['nullable', 'string', 'max:30'],
+            'delivery_instructions' => ['nullable', 'string', 'max:1000'],
+            'payment_method' => ['required', Rule::in(['Cash on Delivery', 'Bank Transfer', 'Manual Payment', 'Other'])],
+            'payment_reference' => ['nullable', 'string', 'max:255'],
+            'shipping' => ['nullable', 'numeric', 'min:0'],
+        ]);
+        $order = DB::transaction(function () use ($data) {
+            $cart = DB::table('carts')->where('session_id', $data['session_id'])->lockForUpdate()->first();
+            abort_unless($cart, 422);
+            $cartItems = DB::table('cart_items')->where('cart_id', $cart->id)->get();
+            abort_unless($cartItems->count() > 0, 422);
+
+            $subtotalCents = 0;
+            $rows = [];
+            foreach ($cartItems as $item) {
+                $product = DB::table('products')->where('id', $item->product_id)->where('active', true)->lockForUpdate()->first();
+                abort_unless($product, 422);
+                if ((int) $item->quantity > (int) $product->stock) {
+                    throw ValidationException::withMessages(['cart' => "{$product->name} is no longer available in the requested quantity."]);
+                }
+                $unitCents = (int) round(((float) $product->price) * 100);
+                $lineCents = $unitCents * (int) $item->quantity;
+                $subtotalCents += $lineCents;
+                $rows[] = ['product' => $product, 'quantity' => (int) $item->quantity, 'unitCents' => $unitCents, 'lineCents' => $lineCents];
+            }
+            $shippingCents = (int) round(((float) ($data['shipping'] ?? 0)) * 100);
+            $grandCents = $subtotalCents + $shippingCents;
+            $reference = 'EV-ORD-' . strtoupper(Str::random(8));
+            $orderId = DB::table('orders')->insertGetId([
+                'reference' => $reference,
+                'customer_id' => $cart->customer_id,
+                'subtotal' => number_format($subtotalCents / 100, 2, '.', ''),
+                'discount' => 0,
+                'tax' => 0,
+                'shipping' => number_format($shippingCents / 100, 2, '.', ''),
+                'total' => number_format($grandCents / 100, 2, '.', ''),
+                'paid_amount' => 0,
+                'status' => 'placed',
+                'payment_status' => 'unpaid',
+                'payment_method' => $data['payment_method'],
+                'payment_reference' => $data['payment_reference'] ?? null,
+                'customer_name' => $data['customer_name'],
+                'phone' => $data['phone'],
+                'address' => $data['address'],
+                'country' => $data['country'],
+                'city' => $data['city'],
+                'postal_code' => $data['postal_code'] ?? null,
+                'delivery_instructions' => $data['delivery_instructions'] ?? null,
+                'currency' => 'PKR',
+                'exchange_rate' => 1,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            foreach ($rows as $row) {
+                DB::table('order_items')->insert([
+                    'order_id' => $orderId,
+                    'product_id' => $row['product']->id,
+                    'quantity' => $row['quantity'],
+                    'unit_price' => number_format($row['unitCents'] / 100, 2, '.', ''),
+                    'total' => number_format($row['lineCents'] / 100, 2, '.', ''),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                DB::table('products')->where('id', $row['product']->id)->update([
+                    'stock' => DB::raw('stock - ' . (int) $row['quantity']),
+                    'updated_at' => now(),
+                ]);
+                DB::table('stock_movements')->insert([
+                    'product_id' => $row['product']->id,
+                    'user_id' => null,
+                    'type' => 'checkout',
+                    'quantity' => -((int) $row['quantity']),
+                    'reason' => 'Store checkout ' . $reference,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+            $snapshot = [
+                'invoice_number' => $reference,
+                'invoice_date' => now()->toDateString(),
+                'currency' => 'PKR',
+                'customer' => [
+                    'name' => $data['customer_name'],
+                    'email' => $data['email'] ?? null,
+                    'phone' => $data['phone'],
+                    'address' => $data['address'],
+                    'city' => $data['city'],
+                    'country' => $data['country'],
+                ],
+                'items' => array_map(fn ($row) => [
+                    'product_name' => $row['product']->name,
+                    'sku' => $row['product']->sku ?? null,
+                    'quantity' => $row['quantity'],
+                    'unit_price' => number_format($row['unitCents'] / 100, 2, '.', ''),
+                    'total' => number_format($row['lineCents'] / 100, 2, '.', ''),
+                ], $rows),
+                'subtotal' => number_format($subtotalCents / 100, 2, '.', ''),
+                'shipping' => number_format($shippingCents / 100, 2, '.', ''),
+                'grand_total' => number_format($grandCents / 100, 2, '.', ''),
+                'paid_amount' => '0.00',
+                'remaining_amount' => number_format($grandCents / 100, 2, '.', ''),
+                'payment_status' => 'unpaid',
+            ];
+            DB::table('orders')->where('id', $orderId)->update(['invoice_snapshot' => json_encode($snapshot), 'updated_at' => now()]);
+            DB::table('order_status_histories')->insert([
+                'order_id' => $orderId,
+                'status' => 'placed',
+                'notes' => 'Order submitted from storefront',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            DB::table('invoices')->insert([
+                'reference' => $reference,
+                'order_id' => $orderId,
+                'subtotal' => number_format($subtotalCents / 100, 2, '.', ''),
+                'tax' => 0,
+                'total' => number_format($grandCents / 100, 2, '.', ''),
+                'status' => 'unpaid',
+                'snapshot' => json_encode($snapshot),
+                'paid_amount' => 0,
+                'remaining_amount' => number_format($grandCents / 100, 2, '.', ''),
+                'currency' => 'PKR',
+                'exchange_rate' => 1,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            DB::table('cart_items')->where('cart_id', $cart->id)->delete();
+            return DB::table('orders')->where('id', $orderId)->first();
+        });
+        return response()->json(['data' => $order], 201);
+    });
+
+    Route::middleware('auth:sanctum')->group(function () {
+        Route::get('/auth/me', function (Request $request) {
+            $user = $request->user();
+            $user->role_name = DB::table('roles')->where('id', $user->role_id)->value('name');
+            return response()->json(['data' => $user]);
+        });
+        Route::post('/auth/logout', function (Request $request) {
+            $request->user()->currentAccessToken()->delete();
+            return response()->json(['message' => 'Logged out']);
+        });
+        Route::put('/customer/password', function (Request $request) {
+            $data = $request->validate([
+                'current_password' => ['required', 'string'],
+                'password' => ['required', 'string', 'min:8', 'confirmed'],
+            ]);
+            if (! Hash::check($data['current_password'], $request->user()->password)) {
+                throw ValidationException::withMessages(['current_password' => 'The current password is incorrect.']);
+            }
+            $request->user()->update([
+                'password' => Hash::make($data['password']),
+                'updated_at' => now(),
+            ]);
+            DB::table('notifications')->insert([
+                'user_id' => $request->user()->id,
+                'type' => 'password_changed',
+                'message' => 'Your EVEE account password was changed.',
+                'read' => false,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            return response()->json(['message' => 'Password changed']);
+        });
+
+        Route::get('/customer/profile', function (Request $request) {
+            $user = $request->user();
+            $customer = DB::table('customers')->where('user_id', $user->id)->first();
+            return response()->json(['data' => [
+                'user' => $user,
+                'customer' => $customer,
+            ]]);
+        });
+
+        Route::put('/customer/profile', function (Request $request) {
+            $data = $request->validate([
+                'name' => ['required', 'string', 'max:255'],
+                'phone' => ['nullable', 'string', 'max:30'],
+            ]);
+            $request->user()->update([
+                'name' => $data['name'],
+                'phone' => $data['phone'] ?? null,
+                'updated_at' => now(),
+            ]);
+            $customer = DB::table('customers')->where('user_id', $request->user()->id)->first();
+            if ($customer) {
+                DB::table('customers')->where('id', $customer->id)->update([
+                    'full_name' => $data['name'],
+                    'phone' => $data['phone'] ?? $customer->phone,
+                    'updated_at' => now(),
+                ]);
+            }
+            return response()->json(['data' => ['user' => $request->user()->fresh(), 'customer' => DB::table('customers')->where('user_id', $request->user()->id)->first()]]);
+        });
+
+        Route::get('/customer/addresses', function (Request $request) {
+            $customer = DB::table('customers')->where('user_id', $request->user()->id)->first();
+            if (! $customer) return response()->json(['data' => []]);
+            return response()->json(['data' => DB::table('customer_addresses')->where('customer_id', $customer->id)->orderByDesc('is_default')->orderByDesc('id')->get()]);
+        });
+
+        Route::post('/customer/addresses', function (Request $request) {
+            $data = $request->validate([
+                'label' => ['nullable', 'string', 'max:50'],
+                'full_name' => ['required', 'string', 'max:255'],
+                'phone' => ['required', 'string', 'max:30'],
+                'country' => ['required', 'string', 'max:100'],
+                'city' => ['required', 'string', 'max:100'],
+                'address' => ['required', 'string', 'max:1000'],
+                'postal_code' => ['nullable', 'string', 'max:30'],
+                'delivery_instructions' => ['nullable', 'string', 'max:1000'],
+                'is_default' => ['nullable', 'boolean'],
+            ]);
+            $customer = DB::table('customers')->where('user_id', $request->user()->id)->first();
+            abort_unless($customer, 404);
+            if (! empty($data['is_default'])) {
+                DB::table('customer_addresses')->where('customer_id', $customer->id)->update(['is_default' => false]);
+            }
+            $id = DB::table('customer_addresses')->insertGetId([
+                'customer_id' => $customer->id,
+                'label' => $data['label'] ?? 'Home',
+                'full_name' => $data['full_name'],
+                'phone' => $data['phone'],
+                'country' => $data['country'],
+                'city' => $data['city'],
+                'address' => $data['address'],
+                'postal_code' => $data['postal_code'] ?? null,
+                'delivery_instructions' => $data['delivery_instructions'] ?? null,
+                'is_default' => ! empty($data['is_default']),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            return response()->json(['data' => DB::table('customer_addresses')->where('id', $id)->first()], 201);
+        });
+
+        Route::get('/customer/orders', function (Request $request) {
+            $customer = DB::table('customers')->where('user_id', $request->user()->id)->first();
+            if (! $customer) return response()->json(['data' => ['data' => [], 'total' => 0]]);
+            $orders = DB::table('orders')
+                ->where('customer_id', $customer->id)
+                ->orderByDesc('id')
+                ->paginate(20);
+            return response()->json(['data' => $orders]);
+        });
+
+        Route::get('/customer/orders/{id}', function (Request $request, int $id) {
+            $customer = DB::table('customers')->where('user_id', $request->user()->id)->first();
+            abort_unless($customer, 404);
+            $order = DB::table('orders')->where('id', $id)->where('customer_id', $customer->id)->first();
+            abort_unless($order, 404);
+            $order->items = DB::table('order_items')->join('products', 'products.id', '=', 'order_items.product_id')->where('order_items.order_id', $id)->select('order_items.*', 'products.name as product_name', 'products.sku')->get();
+            $order->timeline = DB::table('order_status_histories')->where('order_id', $id)->orderBy('id')->get();
+            $order->invoice = DB::table('invoices')->where('order_id', $id)->first();
+            return response()->json(['data' => $order]);
+        });
+
+        Route::get('/customer/invoices', function (Request $request) {
+            $customer = DB::table('customers')->where('user_id', $request->user()->id)->first();
+            if (! $customer) return response()->json(['data' => ['data' => [], 'total' => 0]]);
+            $invoices = DB::table('invoices')->join('orders', 'orders.id', '=', 'invoices.order_id')->where('orders.customer_id', $customer->id)->select('invoices.*')->orderByDesc('invoices.id')->paginate(20);
+            return response()->json(['data' => $invoices]);
+        });
+
+        Route::get('/customer/wishlist', function (Request $request) {
+            $customer = DB::table('customers')->where('user_id', $request->user()->id)->first();
+            if (! $customer) return response()->json(['data' => []]);
+            $items = DB::table('wishlists')->join('products', 'products.id', '=', 'wishlists.product_id')->where('wishlists.customer_id', $customer->id)->select('products.*', 'wishlists.id as wishlist_id')->orderByDesc('wishlists.id')->get();
+            return response()->json(['data' => $items]);
+        });
+
+        Route::post('/customer/wishlist/{productId}', function (Request $request, int $productId) {
+            $customer = DB::table('customers')->where('user_id', $request->user()->id)->first();
+            abort_unless($customer && DB::table('products')->where('id', $productId)->where('active', true)->exists(), 404);
+            DB::table('wishlists')->updateOrInsert(
+                ['customer_id' => $customer->id, 'product_id' => $productId],
+                ['created_at' => now(), 'updated_at' => now()]
+            );
+            return response()->json(['message' => 'Added to wishlist']);
+        });
+
+        Route::delete('/customer/wishlist/{productId}', function (Request $request, int $productId) {
+            $customer = DB::table('customers')->where('user_id', $request->user()->id)->first();
+            abort_unless($customer, 404);
+            DB::table('wishlists')->where('customer_id', $customer->id)->where('product_id', $productId)->delete();
+            return response()->json(['message' => 'Removed from wishlist']);
+        });
+
+        Route::get('/notifications', function (Request $request) {
+            $notifications = DB::table('notifications')->where('user_id', $request->user()->id)->orderByDesc('id')->paginate(20);
+            return response()->json(['data' => $notifications]);
+        });
+
+        Route::post('/notifications/{id}/read', function (Request $request, int $id) {
+            DB::table('notifications')->where('id', $id)->where('user_id', $request->user()->id)->update(['read' => true, 'updated_at' => now()]);
+            return response()->json(['message' => 'Notification marked read']);
+        });
+
+        Route::get('/customer/bookings', function (Request $request) {
+            $bookings = DB::table('appointments')->where('phone', $request->user()->phone)->orderByDesc('id')->paginate(20);
+            return response()->json(['data' => $bookings]);
+        });
+
+        Route::get('/customer/bookings/{id}', function (Request $request, int $id) {
+            $booking = DB::table('appointments')->where('id', $id)->where('phone', $request->user()->phone)->first();
+            abort_unless($booking, 404);
+            $booking->history = DB::table('appointment_status_histories')->where('appointment_id', $id)->orderBy('id')->get();
+            unset($booking->technician_id);
+            return response()->json(['data' => $booking]);
+        });
+
+        Route::post('/customer/bookings/{id}/cancel', function (Request $request, int $id) {
+            $data = $request->validate(['reason' => ['nullable', 'string', 'max:1000']]);
+            $booking = DB::table('appointments')->where('id', $id)->where('phone', $request->user()->phone)->first();
+            abort_unless($booking, 404);
+            abort_unless(in_array($booking->status, ['pending', 'confirmed'], true), 422);
+            DB::table('appointments')->where('id', $id)->update([
+                'status' => 'cancelled',
+                'cancel_reason' => $data['reason'] ?? null,
+                'updated_at' => now(),
+            ]);
+            DB::table('appointment_status_histories')->insert([
+                'appointment_id' => $id,
+                'status' => 'cancelled',
+                'notes' => $data['reason'] ?? 'Cancelled by customer',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            return response()->json(['data' => DB::table('appointments')->where('id', $id)->first()]);
+        });
+
+        Route::post('/reviews', function (Request $request) {
+            $data = $request->validate([
+                'product_id' => ['required', 'integer', 'exists:products,id'],
+                'order_id' => ['nullable', 'integer', 'exists:orders,id'],
+                'rating' => ['required', 'integer', 'min:1', 'max:5'],
+                'title' => ['nullable', 'string', 'max:255'],
+                'review' => ['required', 'string', 'max:5000'],
+            ]);
+            $customer = DB::table('customers')->where('user_id', $request->user()->id)->first();
+            if (! $customer) return response()->json(['message' => 'Customer profile is required.'], 422);
+            if (! empty($data['order_id'])) {
+                abort_unless(DB::table('orders')->where('id', $data['order_id'])->where('customer_id', $customer->id)->exists(), 404);
+            }
+            $exists = DB::table('product_reviews')
+                ->where('product_id', $data['product_id'])
+                ->where('customer_id', $customer->id)
+                ->where('order_id', $data['order_id'] ?? null)
+                ->exists();
+            if ($exists) throw ValidationException::withMessages(['review' => 'A review for this product has already been submitted.']);
+            $id = DB::table('product_reviews')->insertGetId([
+                'product_id' => $data['product_id'],
+                'customer_id' => $customer->id,
+                'order_id' => $data['order_id'] ?? null,
+                'rating' => $data['rating'],
+                'title' => $data['title'] ?? null,
+                'review' => $data['review'],
+                'status' => 'pending',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            return response()->json(['data' => DB::table('product_reviews')->where('id', $id)->first()], 201);
+        });
+
+        Route::get('/technician/jobs', function (Request $request) {
+            $role = DB::table('roles')->where('id', $request->user()->role_id)->value('name');
+            abort_unless($role === 'technician', 403);
+            $technicianId = DB::table('technicians')->where('user_id', $request->user()->id)->value('id');
+            abort_unless($technicianId, 404);
+            $jobs = DB::table('appointments')->where('technician_id', $technicianId)->orderByDesc('preferred_date')->paginate(20);
+            return response()->json(['data' => $jobs]);
+        });
+
+        Route::get('/admin/sales', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $sales = DB::table('orders')
+                ->leftJoin('customers', 'customers.id', '=', 'orders.customer_id')
+                ->select('orders.*', 'customers.full_name as linked_customer_name')
+                ->when($request->query('search'), function ($query, $search) {
+                    $query->where(function ($sub) use ($search) {
+                        $sub->where('orders.reference', 'like', "%{$search}%")
+                            ->orWhere('orders.customer_name', 'like', "%{$search}%")
+                            ->orWhere('orders.phone', 'like', "%{$search}%");
+                    });
+                })
+                ->when($request->query('status'), fn ($query, $status) => $query->where('orders.payment_status', $status))
+                ->when($request->query('from'), fn ($query, $from) => $query->whereDate('orders.created_at', '>=', $from))
+                ->when($request->query('to'), fn ($query, $to) => $query->whereDate('orders.created_at', '<=', $to))
+                ->orderByDesc('orders.id')
+                ->paginate((int) $request->query('per_page', 20));
+            return response()->json(['data' => $sales]);
+        });
+
+        Route::post('/admin/sales', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $data = $request->validate([
+                'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
+                'customer_name' => ['required_without:customer_id', 'nullable', 'string', 'max:255'],
+                'phone' => ['required_without:customer_id', 'nullable', 'string', 'max:30'],
+                'address' => ['nullable', 'string', 'max:1000'],
+                'items' => ['required', 'array', 'min:1'],
+                'items.*.product_id' => ['required', 'integer', 'exists:products,id'],
+                'items.*.quantity' => ['required', 'integer', 'min:1'],
+                'discount' => ['nullable', 'numeric', 'min:0'],
+                'tax_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
+                'payment_method' => ['required', Rule::in(['Cash', 'Bank Transfer', 'Cash on Delivery', 'Card', 'Online Payment', 'Other'])],
+                'payment_amount' => ['nullable', 'numeric', 'min:0'],
+                'payment_reference' => ['nullable', 'string', 'max:255'],
+                'currency' => ['nullable', 'string', 'size:3'],
+            ]);
+
+            $sale = DB::transaction(function () use ($data, $request) {
+                $customerName = $data['customer_name'] ?? null;
+                $phone = $data['phone'] ?? null;
+                $address = $data['address'] ?? null;
+                $customerId = $data['customer_id'] ?? null;
+                if ($customerId) {
+                    $customer = DB::table('customers')->where('id', $customerId)->first();
+                    $customerName = $customerName ?: $customer->full_name;
+                    $phone = $phone ?: $customer->phone;
+                    $address = $address ?: $customer->address;
+                } elseif ($customerName) {
+                    $existingCustomer = $phone ? DB::table('customers')->where('phone', $phone)->first() : null;
+                    if ($existingCustomer) {
+                        $customerId = $existingCustomer->id;
+                    } else {
+                        $customerRoleId = DB::table('roles')->where('name', 'customer')->value('id');
+                        $normalizedPhone = preg_replace('/[^0-9]/', '', (string) $phone);
+                        $userEmail = 'customer-' . ($normalizedPhone ?: Str::lower(Str::random(12))) . '@evee.local';
+                        $userId = DB::table('users')->where('phone', $phone)->value('id');
+                        if (! $userId) {
+                            $userId = DB::table('users')->insertGetId([
+                                'name' => $customerName,
+                                'email' => $userEmail,
+                                'phone' => $phone,
+                                'role_id' => $customerRoleId,
+                                'password' => Hash::make(Str::random(32)),
+                                'created_at' => now(),
+                                'updated_at' => now(),
+                            ]);
+                        }
+                        $customerId = DB::table('customers')->insertGetId([
+                            'user_id' => $userId,
+                            'full_name' => $customerName,
+                            'phone' => $phone,
+                            'address' => $address,
+                            'created_at' => now(),
+                            'updated_at' => now(),
+                        ]);
+                    }
+                }
+
+                $subtotalCents = 0;
+                $itemRows = [];
+                foreach ($data['items'] as $item) {
+                    $product = DB::table('products')->where('id', $item['product_id'])->where('active', true)->lockForUpdate()->first();
+                    if (! $product) {
+                        throw ValidationException::withMessages(['items' => 'One or more products are unavailable.']);
+                    }
+                    $stock = (int) ($product->stock ?? 0);
+                    if ($item['quantity'] > $stock) {
+                        throw ValidationException::withMessages(['items' => "{$product->name} has insufficient stock."]);
+                    }
+                    $unitCents = (int) round(((float) $product->price) * 100);
+                    $lineCents = $unitCents * (int) $item['quantity'];
+                    $subtotalCents += $lineCents;
+                    $itemRows[] = [
+                        'product' => $product,
+                        'quantity' => (int) $item['quantity'],
+                        'unitCents' => $unitCents,
+                        'lineCents' => $lineCents,
+                    ];
+                }
+
+                $discountCents = (int) round(((float) ($data['discount'] ?? 0)) * 100);
+                $taxCents = (int) round($subtotalCents * ((float) ($data['tax_percent'] ?? 0)) / 100);
+                $grandCents = max(0, $subtotalCents - $discountCents + $taxCents);
+                $paidCents = min($grandCents, (int) round(((float) ($data['payment_amount'] ?? 0)) * 100));
+                $paymentStatus = $paidCents <= 0 ? 'unpaid' : ($paidCents >= $grandCents ? 'paid' : 'partially_paid');
+
+                $reference = 'INV-' . strtoupper(Str::random(8));
+                $orderId = DB::table('orders')->insertGetId([
+                    'reference' => $reference,
+                    'customer_id' => $customerId,
+                    'subtotal' => number_format($subtotalCents / 100, 2, '.', ''),
+                    'discount' => number_format($discountCents / 100, 2, '.', ''),
+                    'tax' => number_format($taxCents / 100, 2, '.', ''),
+                    'total' => number_format($grandCents / 100, 2, '.', ''),
+                    'paid_amount' => number_format($paidCents / 100, 2, '.', ''),
+                    'status' => 'confirmed',
+                    'payment_status' => $paymentStatus,
+                    'payment_method' => $data['payment_method'],
+                    'customer_name' => $customerName,
+                    'phone' => $phone,
+                    'address' => $address,
+                    'currency' => strtoupper($data['currency'] ?? 'PKR'),
+                    'exchange_rate' => 1,
+                    'created_by' => $request->user()->id,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+
+                foreach ($itemRows as $row) {
+                    DB::table('order_items')->insert([
+                        'order_id' => $orderId,
+                        'product_id' => $row['product']->id,
+                        'quantity' => $row['quantity'],
+                        'unit_price' => number_format($row['unitCents'] / 100, 2, '.', ''),
+                        'total' => number_format($row['lineCents'] / 100, 2, '.', ''),
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                    DB::table('products')->where('id', $row['product']->id)->update([
+                        'stock' => DB::raw('stock - ' . (int) $row['quantity']),
+                        'updated_at' => now(),
+                    ]);
+                    DB::table('stock_movements')->insert([
+                        'product_id' => $row['product']->id,
+                        'user_id' => $request->user()->id,
+                        'type' => 'sale',
+                        'quantity' => -((int) $row['quantity']),
+                        'reason' => 'Sale ' . $reference,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+
+                if ($paidCents > 0) {
+                    $transactionReference = 'TXN-' . strtoupper(Str::random(10));
+                    DB::table('payments')->insert([
+                        'order_id' => $orderId,
+                        'amount' => number_format($paidCents / 100, 2, '.', ''),
+                        'method' => $data['payment_method'],
+                        'status' => 'verified',
+                        'reference' => $data['payment_reference'] ?? $transactionReference,
+                        'direction' => 'in',
+                        'currency' => strtoupper($data['currency'] ?? 'PKR'),
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                    DB::table('financial_transactions')->insert([
+                        'reference' => $transactionReference,
+                        'direction' => 'in',
+                        'type' => 'sale_payment',
+                        'amount' => number_format($paidCents / 100, 2, '.', ''),
+                        'currency' => strtoupper($data['currency'] ?? 'PKR'),
+                        'exchange_rate' => 1,
+                        'payment_method' => $data['payment_method'],
+                        'payment_reference' => $data['payment_reference'] ?? null,
+                        'order_id' => $orderId,
+                        'customer_id' => $customerId,
+                        'notes' => 'Payment recorded for sale ' . $reference,
+                        'created_by' => $request->user()->id,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+
+                $snapshot = [
+                    'invoice_number' => $reference,
+                    'invoice_date' => now()->toDateString(),
+                    'currency' => strtoupper($data['currency'] ?? 'PKR'),
+                    'exchange_rate' => 1,
+                    'customer' => ['name' => $customerName, 'phone' => $phone, 'address' => $address],
+                    'items' => array_map(fn ($row) => [
+                        'product_name' => $row['product']->name,
+                        'sku' => $row['product']->sku ?? null,
+                        'quantity' => $row['quantity'],
+                        'unit_price' => number_format($row['unitCents'] / 100, 2, '.', ''),
+                        'discount' => '0.00',
+                        'tax' => '0.00',
+                        'total' => number_format($row['lineCents'] / 100, 2, '.', ''),
+                    ], $itemRows),
+                    'subtotal' => number_format($subtotalCents / 100, 2, '.', ''),
+                    'discount' => number_format($discountCents / 100, 2, '.', ''),
+                    'tax' => number_format($taxCents / 100, 2, '.', ''),
+                    'grand_total' => number_format($grandCents / 100, 2, '.', ''),
+                    'paid_amount' => number_format($paidCents / 100, 2, '.', ''),
+                    'remaining_amount' => number_format(($grandCents - $paidCents) / 100, 2, '.', ''),
+                    'payment_status' => $paymentStatus,
+                ];
+                DB::table('orders')->where('id', $orderId)->update([
+                    'invoice_snapshot' => json_encode($snapshot),
+                    'updated_at' => now(),
+                ]);
+                DB::table('invoices')->insert([
+                    'reference' => $reference,
+                    'order_id' => $orderId,
+                    'subtotal' => number_format($subtotalCents / 100, 2, '.', ''),
+                    'tax' => number_format($taxCents / 100, 2, '.', ''),
+                    'total' => number_format($grandCents / 100, 2, '.', ''),
+                    'status' => $paymentStatus,
+                    'snapshot' => json_encode($snapshot),
+                    'paid_amount' => number_format($paidCents / 100, 2, '.', ''),
+                    'remaining_amount' => number_format(($grandCents - $paidCents) / 100, 2, '.', ''),
+                    'currency' => strtoupper($data['currency'] ?? 'PKR'),
+                    'exchange_rate' => 1,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                DB::table('activity_logs')->insert([
+                    'user_id' => $request->user()->id,
+                    'action' => 'sale_created',
+                    'subject_type' => 'order',
+                    'subject_id' => $orderId,
+                    'changes' => json_encode(['reference' => $reference, 'total' => $grandCents / 100]),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                return DB::table('orders')->where('id', $orderId)->first();
+            });
+            return response()->json(['data' => $sale], 201);
+        });
+
+        Route::get('/admin/sales/{id}', function (Request $request, int $id) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $sale = DB::table('orders')->where('id', $id)->first();
+            abort_unless($sale, 404);
+            $sale->items = DB::table('order_items')
+                ->join('products', 'products.id', '=', 'order_items.product_id')
+                ->where('order_items.order_id', $id)
+                ->select('order_items.*', 'products.name as product_name', 'products.sku')
+                ->get();
+            $sale->payments = DB::table('payments')->where('order_id', $id)->orderByDesc('id')->get();
+            return response()->json(['data' => $sale]);
+        });
+
+        Route::get('/admin/invoices', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $invoices = DB::table('invoices')
+                ->leftJoin('orders', 'orders.id', '=', 'invoices.order_id')
+                ->select('invoices.*', 'orders.customer_name', 'orders.phone')
+                ->when($request->query('search'), fn ($query, $search) => $query->where('invoices.reference', 'like', "%{$search}%"))
+                ->when($request->query('status'), fn ($query, $status) => $query->where('invoices.status', $status))
+                ->orderByDesc('invoices.id')
+                ->paginate((int) $request->query('per_page', 20));
+            return response()->json(['data' => $invoices]);
+        });
+
+        Route::get('/admin/invoices/{id}', function (Request $request, int $id) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $invoice = DB::table('invoices')->where('id', $id)->first();
+            abort_unless($invoice, 404);
+            $invoice->snapshot = $invoice->snapshot ? json_decode($invoice->snapshot, true) : null;
+            return response()->json(['data' => $invoice]);
+        });
+
+        Route::get('/admin/suppliers', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            return response()->json(['data' => DB::table('suppliers')
+                ->when($request->query('search'), fn ($query, $search) => $query->where(function ($sub) use ($search) {
+                    $sub->where('business_name', 'like', "%{$search}%")->orWhere('phone', 'like', "%{$search}%");
+                }))
+                ->orderBy('business_name')->paginate(20)]);
+        });
+
+        Route::post('/admin/suppliers', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $data = $request->validate([
+                'business_name' => ['required', 'string', 'max:255'],
+                'contact_name' => ['nullable', 'string', 'max:255'],
+                'email' => ['nullable', 'email', 'max:255'],
+                'phone' => ['required', 'string', 'max:30'],
+                'address' => ['nullable', 'string', 'max:1000'],
+                'notes' => ['nullable', 'string', 'max:5000'],
+            ]);
+            $id = DB::table('suppliers')->insertGetId([...$data, 'active' => true, 'created_at' => now(), 'updated_at' => now()]);
+            return response()->json(['data' => DB::table('suppliers')->where('id', $id)->first()], 201);
+        });
+
+        Route::get('/admin/purchases', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $purchases = DB::table('purchases')
+                ->join('suppliers', 'suppliers.id', '=', 'purchases.supplier_id')
+                ->select('purchases.*', 'suppliers.business_name')
+                ->when($request->query('status'), fn ($query, $status) => $query->where('purchases.status', $status))
+                ->when($request->query('from'), fn ($query, $from) => $query->whereDate('purchases.created_at', '>=', $from))
+                ->when($request->query('to'), fn ($query, $to) => $query->whereDate('purchases.created_at', '<=', $to))
+                ->orderByDesc('purchases.id')
+                ->paginate(20);
+            return response()->json(['data' => $purchases]);
+        });
+
+        Route::post('/admin/purchases', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $data = $request->validate([
+                'supplier_id' => ['required', 'integer', 'exists:suppliers,id'],
+                'supplier_invoice_number' => ['nullable', 'string', 'max:255'],
+                'items' => ['required', 'array', 'min:1'],
+                'items.*.product_id' => ['required', 'integer', 'exists:products,id'],
+                'items.*.quantity' => ['required', 'integer', 'min:1'],
+                'items.*.unit_cost' => ['required', 'numeric', 'min:0'],
+                'discount' => ['nullable', 'numeric', 'min:0'],
+                'tax_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
+                'payment_amount' => ['nullable', 'numeric', 'min:0'],
+                'payment_method' => ['nullable', 'string', 'max:100'],
+                'payment_reference' => ['nullable', 'string', 'max:255'],
+                'currency' => ['nullable', 'string', 'size:3'],
+                'notes' => ['nullable', 'string', 'max:5000'],
+            ]);
+            $purchase = DB::transaction(function () use ($data, $request) {
+                $subtotalCents = 0;
+                $itemRows = [];
+                foreach ($data['items'] as $item) {
+                    $unitCents = (int) round(((float) $item['unit_cost']) * 100);
+                    $lineCents = $unitCents * (int) $item['quantity'];
+                    $subtotalCents += $lineCents;
+                    $itemRows[] = ['product_id' => $item['product_id'], 'quantity' => (int) $item['quantity'], 'unitCents' => $unitCents, 'lineCents' => $lineCents];
+                }
+                $discountCents = (int) round(((float) ($data['discount'] ?? 0)) * 100);
+                $taxCents = (int) round($subtotalCents * ((float) ($data['tax_percent'] ?? 0)) / 100);
+                $grandCents = max(0, $subtotalCents - $discountCents + $taxCents);
+                $paidCents = min($grandCents, (int) round(((float) ($data['payment_amount'] ?? 0)) * 100));
+                $reference = 'PO-' . strtoupper(Str::random(8));
+                $paymentStatus = $paidCents <= 0 ? 'unpaid' : ($paidCents >= $grandCents ? 'paid' : 'partially_paid');
+                $purchaseId = DB::table('purchases')->insertGetId([
+                    'reference' => $reference,
+                    'supplier_id' => $data['supplier_id'],
+                    'supplier_invoice_number' => $data['supplier_invoice_number'] ?? null,
+                    'status' => 'draft',
+                    'subtotal' => number_format($subtotalCents / 100, 2, '.', ''),
+                    'discount' => number_format($discountCents / 100, 2, '.', ''),
+                    'tax' => number_format($taxCents / 100, 2, '.', ''),
+                    'total' => number_format($grandCents / 100, 2, '.', ''),
+                    'paid_amount' => number_format($paidCents / 100, 2, '.', ''),
+                    'payment_status' => $paymentStatus,
+                    'payment_method' => $data['payment_method'] ?? null,
+                    'payment_reference' => $data['payment_reference'] ?? null,
+                    'currency' => strtoupper($data['currency'] ?? 'PKR'),
+                    'exchange_rate' => 1,
+                    'notes' => $data['notes'] ?? null,
+                    'created_by' => $request->user()->id,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                foreach ($itemRows as $row) {
+                    DB::table('purchase_items')->insert([
+                        'purchase_id' => $purchaseId,
+                        'product_id' => $row['product_id'],
+                        'quantity' => $row['quantity'],
+                        'received_quantity' => 0,
+                        'unit_cost' => number_format($row['unitCents'] / 100, 2, '.', ''),
+                        'discount' => 0,
+                        'tax' => 0,
+                        'total' => number_format($row['lineCents'] / 100, 2, '.', ''),
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+                if ($paidCents > 0) {
+                    DB::table('financial_transactions')->insert([
+                        'reference' => 'TXN-' . strtoupper(Str::random(10)),
+                        'direction' => 'out',
+                        'type' => 'purchase_payment',
+                        'amount' => number_format($paidCents / 100, 2, '.', ''),
+                        'currency' => strtoupper($data['currency'] ?? 'PKR'),
+                        'exchange_rate' => 1,
+                        'payment_method' => $data['payment_method'] ?? 'Bank Transfer',
+                        'payment_reference' => $data['payment_reference'] ?? null,
+                        'purchase_id' => $purchaseId,
+                        'supplier_id' => $data['supplier_id'],
+                        'created_by' => $request->user()->id,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+                return DB::table('purchases')->where('id', $purchaseId)->first();
+            });
+            return response()->json(['data' => $purchase], 201);
+        });
+
+        Route::post('/admin/purchases/{id}/receive', function (Request $request, int $id) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $data = $request->validate([
+                'items' => ['required', 'array', 'min:1'],
+                'items.*.product_id' => ['required', 'integer', 'exists:products,id'],
+                'items.*.quantity' => ['required', 'integer', 'min:1'],
+            ]);
+            $purchase = DB::transaction(function () use ($data, $request, $id) {
+                abort_unless(DB::table('purchases')->where('id', $id)->whereIn('status', ['draft', 'ordered', 'partially_received'])->exists(), 404);
+                foreach ($data['items'] as $receive) {
+                    $item = DB::table('purchase_items')->where('purchase_id', $id)->where('product_id', $receive['product_id'])->lockForUpdate()->first();
+                    abort_unless($item, 422);
+                    $remaining = (int) $item->quantity - (int) $item->received_quantity;
+                    if ($receive['quantity'] > $remaining) throw ValidationException::withMessages(['items' => 'Received quantity exceeds the purchase quantity.']);
+                    DB::table('purchase_items')->where('id', $item->id)->update(['received_quantity' => DB::raw('received_quantity + ' . (int) $receive['quantity']), 'updated_at' => now()]);
+                    DB::table('products')->where('id', $item->product_id)->update(['stock' => DB::raw('stock + ' . (int) $receive['quantity']), 'updated_at' => now()]);
+                    DB::table('stock_movements')->insert([
+                        'product_id' => $item->product_id,
+                        'user_id' => $request->user()->id,
+                        'type' => 'purchase_receive',
+                        'quantity' => (int) $receive['quantity'],
+                        'reason' => 'Purchase ' . DB::table('purchases')->where('id', $id)->value('reference'),
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+                $totalQty = (int) DB::table('purchase_items')->where('purchase_id', $id)->sum('quantity');
+                $receivedQty = (int) DB::table('purchase_items')->where('purchase_id', $id)->sum('received_quantity');
+                DB::table('purchases')->where('id', $id)->update([
+                    'status' => $receivedQty >= $totalQty ? 'received' : 'partially_received',
+                    'updated_at' => now(),
+                ]);
+                return DB::table('purchases')->where('id', $id)->first();
+            });
+            return response()->json(['data' => $purchase]);
+        });
+
+        Route::get('/admin/expense-categories', fn () => response()->json([
+            'data' => DB::table('expense_categories')->where('active', true)->orderBy('name')->get(),
+        ]));
+
+        Route::post('/admin/expense-categories', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $data = $request->validate(['name' => ['required', 'string', 'max:255', 'unique:expense_categories,name']]);
+            $slug = Str::slug($data['name']);
+            $id = DB::table('expense_categories')->insertGetId([
+                'name' => $data['name'],
+                'slug' => $slug,
+                'active' => true,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            return response()->json(['data' => DB::table('expense_categories')->where('id', $id)->first()], 201);
+        });
+
+        Route::get('/admin/expenses', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $expenses = DB::table('expenses')
+                ->join('expense_categories', 'expense_categories.id', '=', 'expenses.expense_category_id')
+                ->select('expenses.*', 'expense_categories.name as category_name')
+                ->when($request->query('category_id'), fn ($query, $category) => $query->where('expenses.expense_category_id', $category))
+                ->when($request->query('from'), fn ($query, $from) => $query->whereDate('expenses.expense_date', '>=', $from))
+                ->when($request->query('to'), fn ($query, $to) => $query->whereDate('expenses.expense_date', '<=', $to))
+                ->orderByDesc('expenses.expense_date')
+                ->orderByDesc('expenses.id')
+                ->paginate(20);
+            return response()->json(['data' => $expenses]);
+        });
+
+        Route::post('/admin/expenses', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $data = $request->validate([
+                'expense_category_id' => ['required', 'integer', 'exists:expense_categories,id'],
+                'description' => ['required', 'string', 'max:1000'],
+                'amount' => ['required', 'numeric', 'gt:0'],
+                'currency' => ['nullable', 'string', 'size:3'],
+                'expense_date' => ['required', 'date'],
+                'payment_method' => ['required', 'string', 'max:100'],
+                'reference_number' => ['nullable', 'string', 'max:255'],
+            ]);
+            $expense = DB::transaction(function () use ($data, $request) {
+                $amountCents = (int) round(((float) $data['amount']) * 100);
+                $id = DB::table('expenses')->insertGetId([
+                    'reference' => 'EXP-' . strtoupper(Str::random(8)),
+                    'expense_category_id' => $data['expense_category_id'],
+                    'description' => $data['description'],
+                    'amount' => number_format($amountCents / 100, 2, '.', ''),
+                    'currency' => strtoupper($data['currency'] ?? 'PKR'),
+                    'exchange_rate' => 1,
+                    'expense_date' => $data['expense_date'],
+                    'payment_method' => $data['payment_method'],
+                    'reference_number' => $data['reference_number'] ?? null,
+                    'status' => 'approved',
+                    'created_by' => $request->user()->id,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                DB::table('financial_transactions')->insert([
+                    'reference' => 'TXN-' . strtoupper(Str::random(10)),
+                    'direction' => 'out',
+                    'type' => 'expense',
+                    'amount' => number_format($amountCents / 100, 2, '.', ''),
+                    'currency' => strtoupper($data['currency'] ?? 'PKR'),
+                    'exchange_rate' => 1,
+                    'payment_method' => $data['payment_method'],
+                    'payment_reference' => $data['reference_number'] ?? null,
+                    'notes' => $data['description'],
+                    'created_by' => $request->user()->id,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                DB::table('activity_logs')->insert([
+                    'user_id' => $request->user()->id,
+                    'action' => 'expense_created',
+                    'subject_type' => 'expense',
+                    'subject_id' => $id,
+                    'changes' => json_encode(['amount' => $amountCents / 100]),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                return DB::table('expenses')->where('id', $id)->first();
+            });
+            return response()->json(['data' => $expense], 201);
+        });
+
+        Route::get('/admin/transactions', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $transactions = DB::table('financial_transactions')
+                ->when($request->query('type'), fn ($query, $type) => $query->where('type', $type))
+                ->when($request->query('from'), fn ($query, $from) => $query->whereDate('created_at', '>=', $from))
+                ->when($request->query('to'), fn ($query, $to) => $query->whereDate('created_at', '<=', $to))
+                ->orderByDesc('id')
+                ->paginate(20);
+            return response()->json(['data' => $transactions]);
+        });
+
+        Route::get('/admin/reports/sales', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $from = $request->query('from');
+            $to = $request->query('to');
+            $sales = DB::table('orders')->when($from, fn ($q) => $q->whereDate('created_at', '>=', $from))->when($to, fn ($q) => $q->whereDate('created_at', '<=', $to));
+            $clone = (clone $sales);
+            $trend = (clone $sales)->selectRaw('DATE(created_at) as period')
+                ->selectRaw('SUM(total) as total')
+                ->groupBy('period')->orderBy('period')->get();
+            return response()->json(['data' => [
+                'gross_sales' => (float) $clone->sum('subtotal'),
+                'discounts' => (float) $clone->sum('discount'),
+                'net_sales' => (float) $clone->sum('subtotal') - (float) $clone->sum('discount'),
+                'taxes' => (float) $clone->sum('tax'),
+                'payments_received' => (float) $clone->sum('paid_amount'),
+                'outstanding' => (float) $clone->sum('total') - (float) $clone->sum('paid_amount'),
+                'refunds' => (float) DB::table('financial_transactions')->where('type', 'refund')->when($from, fn ($q) => $q->whereDate('created_at', '>=', $from))->when($to, fn ($q) => $q->whereDate('created_at', '<=', $to))->sum('amount'),
+                'trend' => $trend,
+            ]]);
+        });
+
+        Route::get('/admin/reports/profitability', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $from = $request->query('from');
+            $to = $request->query('to');
+            $sales = DB::table('orders')->when($from, fn ($q) => $q->whereDate('created_at', '>=', $from))->when($to, fn ($q) => $q->whereDate('created_at', '<=', $to));
+            $purchaseCosts = (float) DB::table('purchase_items')->join('purchases', 'purchases.id', '=', 'purchase_items.purchase_id')->when($from, fn ($q) => $q->whereDate('purchases.created_at', '>=', $from))->when($to, fn ($q) => $q->whereDate('purchases.created_at', '<=', $to))->sum(DB::raw('purchase_items.unit_cost * purchase_items.received_quantity'));
+            $expenses = (float) DB::table('expenses')->when($from, fn ($q) => $q->whereDate('expense_date', '>=', $from))->when($to, fn ($q) => $q->whereDate('expense_date', '<=', $to))->sum('amount');
+            $grossSales = (float) $sales->sum('subtotal') - (float) $sales->sum('discount');
+            return response()->json(['data' => [
+                'gross_sales' => $grossSales,
+                'purchase_costs' => $purchaseCosts,
+                'operating_expenses' => $expenses,
+                'gross_profit' => $grossSales - $purchaseCosts,
+                'estimated_net_operating_profit' => $grossSales - $purchaseCosts - $expenses,
+            ]]);
+        });
+
+        Route::get('/admin/reports/purchases', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $from = $request->query('from');
+            $to = $request->query('to');
+            $purchases = DB::table('purchases')
+                ->when($from, fn ($q) => $q->whereDate('created_at', '>=', $from))
+                ->when($to, fn ($q) => $q->whereDate('created_at', '<=', $to));
+            $trend = (clone $purchases)->selectRaw('DATE(created_at) as period')->selectRaw('SUM(total) as total')->groupBy('period')->orderBy('period')->get();
+            return response()->json(['data' => [
+                'purchase_total' => (float) $purchases->sum('total'),
+                'paid' => (float) $purchases->sum('paid_amount'),
+                'outstanding' => (float) $purchases->sum(DB::raw('total - paid_amount')),
+                'trend' => $trend,
+            ]]);
+        });
+
+        Route::get('/admin/reports/expenses', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $from = $request->query('from');
+            $to = $request->query('to');
+            $expenses = DB::table('expenses')
+                ->join('expense_categories', 'expense_categories.id', '=', 'expenses.expense_category_id')
+                ->when($from, fn ($q) => $q->whereDate('expenses.expense_date', '>=', $from))
+                ->when($to, fn ($q) => $q->whereDate('expenses.expense_date', '<=', $to));
+            $breakdown = (clone $expenses)->select('expense_categories.name')->selectRaw('SUM(expenses.amount) as total')->groupBy('expense_categories.name')->orderByDesc('total')->get();
+            return response()->json(['data' => [
+                'expense_total' => (float) $expenses->sum('expenses.amount'),
+                'breakdown' => $breakdown,
+            ]]);
+        });
+
+        Route::get('/admin/reports/export', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $format = strtolower($request->query('format', 'csv'));
+            abort_unless(in_array($format, ['csv', 'pdf', 'xlsx'], true), 422);
+            $type = strtolower($request->query('type', 'sales'));
+            $rows = match ($type) {
+                'purchases' => DB::table('purchases')->join('suppliers', 'suppliers.id', '=', 'purchases.supplier_id')->select('purchases.reference', 'suppliers.business_name', 'purchases.status', 'purchases.total', 'purchases.paid_amount', 'purchases.created_at')->get(),
+                'expenses' => DB::table('expenses')->join('expense_categories', 'expense_categories.id', '=', 'expenses.expense_category_id')->select('expenses.reference', 'expense_categories.name', 'expenses.description', 'expenses.amount', 'expenses.expense_date')->get(),
+                'invoices' => DB::table('invoices')->select('reference', 'subtotal', 'tax', 'total', 'status', 'paid_amount', 'remaining_amount', 'created_at')->get(),
+                default => DB::table('orders')->select('reference', 'customer_name', 'phone', 'subtotal', 'discount', 'tax', 'total', 'paid_amount', 'payment_status', 'created_at')->get(),
+            };
+            $headers = $rows->isEmpty() ? ['No records'] : array_keys((array) $rows->first());
+            if ($format === 'xlsx') {
+                $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+                $sheet = $spreadsheet->getActiveSheet();
+                $sheet->setTitle('EVEE ' . ucfirst($type));
+                foreach ($headers as $index => $header) {
+                    $sheet->setCellValue([$index + 1, 1], $header);
+                }
+                $sheet->getStyle('A1:' . $sheet->getHighestColumn() . '1')->getFont()->setBold(true);
+                $rowNumber = 2;
+                foreach ($rows as $row) {
+                    $columnNumber = 1;
+                    foreach (array_values((array) $row) as $value) {
+                        $sheet->setCellValue([$columnNumber, $rowNumber], $value);
+                        $columnNumber++;
+                    }
+                    $rowNumber++;
+                }
+                foreach (range('A', $sheet->getHighestColumn()) as $column) {
+                    $sheet->getColumnDimension($column)->setAutoSize(true);
+                }
+                $tempPath = tempnam(sys_get_temp_dir(), 'evee-xlsx-');
+                \PhpOffice\PhpSpreadsheet\IOFactory::createWriter($spreadsheet, 'Xlsx')->save($tempPath);
+                return response()->download($tempPath, 'evee-' . $type . '-' . now()->format('Y-m-d') . '.xlsx', [
+                    'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                ]);
+            }
+            if ($format === 'pdf') {
+                $html = '<html><head><meta charset="UTF-8"><style>body{font-family:sans-serif;font-size:11px}h1{color:#003d20}table{border-collapse:collapse;width:100%}th,td{border:1px solid #cbd5c8;padding:6px;text-align:left}th{background:#e8f7e0}</style></head><body><h1>EVEE - ' . htmlspecialchars(ucfirst($type)) . ' Report</h1><table><thead><tr>';
+                foreach ($headers as $header) $html .= '<th>' . htmlspecialchars((string) $header) . '</th>';
+                $html .= '</tr></thead><tbody>';
+                foreach ($rows as $row) {
+                    $html .= '<tr>';
+                    foreach (array_values((array) $row) as $value) $html .= '<td>' . htmlspecialchars((string) $value) . '</td>';
+                    $html .= '</tr>';
+                }
+                $html .= '</tbody></table></body></html>';
+                $pdf = app('dompdf.wrapper')->loadHTML($html)->setPaper('a4', 'landscape');
+                return $pdf->download('evee-' . $type . '-' . now()->format('Y-m-d') . '.pdf');
+            }
+            $lines = [implode(',', array_map(fn ($header) => '"' . str_replace('"', '""', $header) . '"', $headers))];
+            foreach ($rows as $row) {
+                $lines[] = implode(',', array_map(fn ($value) => '"' . str_replace('"', '""', (string) $value) . '"', array_values((array) $row)));
+            }
+            $csv = implode("\r\n", $lines);
+            return response($csv, 200, [
+                'Content-Type' => 'text/csv; charset=UTF-8',
+                'Content-Disposition' => 'attachment; filename="evee-' . $type . '-' . now()->format('Y-m-d') . '.csv"',
+            ]);
+        });
+
+        Route::get('/admin/reviews', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $reviews = DB::table('product_reviews')
+                ->join('products', 'products.id', '=', 'product_reviews.product_id')
+                ->leftJoin('customers', 'customers.id', '=', 'product_reviews.customer_id')
+                ->select('product_reviews.*', 'products.name as product_name', 'customers.full_name as customer_name')
+                ->when($request->query('status'), fn ($query, $status) => $query->where('product_reviews.status', $status))
+                ->orderByDesc('product_reviews.id')
+                ->paginate(20);
+            return response()->json(['data' => $reviews]);
+        });
+
+        Route::post('/admin/reviews/{id}/moderate', function (Request $request, int $id) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $data = $request->validate(['status' => ['required', Rule::in(['approved', 'rejected'])]]);
+            abort_unless(DB::table('product_reviews')->where('id', $id)->exists(), 404);
+            DB::table('product_reviews')->where('id', $id)->update(['status' => $data['status'], 'updated_at' => now()]);
+            return response()->json(['data' => DB::table('product_reviews')->where('id', $id)->first()]);
+        });
+
+        Route::put('/admin/cms/home', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $data = $request->validate([
+                'key' => ['required', 'string', 'max:100'],
+                'title' => ['nullable', 'string', 'max:255'],
+                'subtitle' => ['nullable', 'string', 'max:1000'],
+                'background_image' => ['nullable', 'string', 'max:1000'],
+                'cta_label' => ['nullable', 'string', 'max:100'],
+                'cta_url' => ['nullable', 'string', 'max:500'],
+                'payload' => ['nullable', 'array'],
+                'active' => ['nullable', 'boolean'],
+            ]);
+            $values = [
+                'key' => $data['key'],
+                'title' => $data['title'] ?? null,
+                'subtitle' => $data['subtitle'] ?? null,
+                'background_image' => $data['background_image'] ?? null,
+                'cta_label' => $data['cta_label'] ?? null,
+                'cta_url' => $data['cta_url'] ?? null,
+                'payload' => isset($data['payload']) ? json_encode($data['payload']) : null,
+                'active' => $data['active'] ?? true,
+                'updated_at' => now(),
+            ];
+            DB::table('cms_sections')->updateOrInsert(['key' => $data['key']], $values + ['created_at' => now()]);
+            return response()->json(['data' => DB::table('cms_sections')->where('key', $data['key'])->first()]);
+        });
+
+        Route::get('/admin/customers', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $customerRoleIds = DB::table('roles')->where('name', 'customer')->pluck('id');
+            $customers = DB::table('users')
+                ->leftJoin('customers', 'customers.user_id', '=', 'users.id')
+                ->whereIn('users.role_id', $customerRoleIds)
+                ->select(
+                    'users.id',
+                    'users.name',
+                    'users.email',
+                    'users.phone',
+                    'users.created_at',
+                    'customers.address',
+                )
+                ->orderByDesc('users.id')
+                ->paginate(20);
+            return response()->json(['data' => $customers]);
+        });
+
+        Route::get('/admin/inventory', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $products = DB::table('products')
+                ->leftJoin('inventory', 'inventory.product_id', '=', 'products.id')
+                ->select(
+                    'products.id',
+                    'products.name',
+                    'products.sku',
+                    'products.price',
+                    'products.stock',
+                    'products.minimum_stock',
+                    'products.active',
+                    'products.updated_at',
+                    'inventory.available as inventory_quantity',
+                )
+                ->orderBy('products.name')
+                ->paginate(20);
+            return response()->json(['data' => $products]);
+        });
+
+        Route::get('/admin/technicians', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $technicians = DB::table('technicians')
+                ->leftJoin('users', 'users.id', '=', 'technicians.user_id')
+                ->select(
+                    'technicians.id',
+                    'technicians.full_name',
+                    'technicians.active',
+                    'technicians.created_at',
+                    'users.email',
+                    'technicians.phone',
+                )
+                ->orderBy('technicians.id')
+                ->paginate(20);
+            return response()->json(['data' => $technicians]);
+        });
+
+        Route::get('/bookings', function (Request $request) {
+            $user = $request->user();
+            $role = DB::table('roles')->where('id', $user->role_id)->value('name');
+            $query = DB::table('appointments');
+            if ($role === 'customer') {
+                $query->where('phone', $user->phone);
+            } elseif ($role === 'technician') {
+                $technicianId = DB::table('technicians')->where('user_id', $user->id)->value('id');
+                $query->where('technician_id', $technicianId);
+            }
+            return response()->json(['data' => $query->orderByDesc('id')->paginate(20)]);
+        });
+
+        Route::get('/orders', fn () => response()->json([
+            'data' => DB::table('orders')->orderByDesc('id')->paginate(20),
+        ]));
+
+        Route::put('/admin/orders/{id}/status', function (Request $request, int $id) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $data = $request->validate([
+                'status' => ['required', Rule::in(['placed','confirmed','processing','packed','shipped','out_for_delivery','delivered','cancelled','returned','refunded'])],
+                'notes' => ['nullable', 'string', 'max:3000'],
+            ]);
+            abort_unless(DB::table('orders')->where('id', $id)->exists(), 404);
+            DB::transaction(function () use ($data, $request, $id) {
+                DB::table('orders')->where('id', $id)->update(['status' => $data['status'], 'updated_at' => now()]);
+                DB::table('order_status_histories')->insert([
+                    'order_id' => $id,
+                    'status' => $data['status'],
+                    'notes' => $data['notes'] ?? null,
+                    'user_id' => $request->user()->id,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                $order = DB::table('orders')->where('id', $id)->first();
+                if ($order->customer_id) {
+                    $userId = DB::table('customers')->where('id', $order->customer_id)->value('user_id');
+                    if ($userId) DB::table('notifications')->insert([
+                        'user_id' => $userId,
+                        'type' => 'order_' . str_replace('_', '-', $data['status']),
+                        'message' => 'Order ' . $order->reference . ' status updated to ' . str_replace('_', ' ', $data['status']) . '.',
+                        'read' => false,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+            });
+            return response()->json(['data' => DB::table('orders')->where('id', $id)->first()]);
+        });
+
+        Route::post('/admin/orders/{id}/payment', function (Request $request, int $id) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $data = $request->validate([
+                'action' => ['required', Rule::in(['verify', 'reject'])],
+                'amount' => ['nullable', 'numeric', 'min:0'],
+                'reference' => ['nullable', 'string', 'max:255'],
+            ]);
+            $order = DB::table('orders')->where('id', $id)->lockForUpdate()->first();
+            abort_unless($order, 404);
+            if ($data['action'] === 'reject') {
+                DB::table('orders')->where('id', $id)->update(['payment_status' => 'unpaid', 'updated_at' => now()]);
+                $notificationType = 'payment_rejected';
+            } else {
+                $amountCents = (int) round(((float) ($data['amount'] ?? $order->total)) * 100);
+                $totalCents = (int) round(((float) $order->total) * 100);
+                $paidCents = min($totalCents, (int) round(((float) $order->paid_amount) * 100) + $amountCents);
+                $paymentStatus = $paidCents >= $totalCents ? 'paid' : 'partially_paid';
+                DB::table('orders')->where('id', $id)->update([
+                    'paid_amount' => number_format($paidCents / 100, 2, '.', ''),
+                    'payment_status' => $paymentStatus,
+                    'updated_at' => now(),
+                ]);
+                DB::table('payments')->insert([
+                    'order_id' => $id,
+                    'amount' => number_format($amountCents / 100, 2, '.', ''),
+                    'method' => $order->payment_method ?: 'Manual Payment',
+                    'status' => 'verified',
+                    'reference' => $data['reference'] ?? null,
+                    'direction' => 'in',
+                    'currency' => $order->currency ?: 'PKR',
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                DB::table('financial_transactions')->insert([
+                    'reference' => 'TXN-' . strtoupper(Str::random(10)),
+                    'direction' => 'in',
+                    'type' => 'order_payment',
+                    'amount' => number_format($amountCents / 100, 2, '.', ''),
+                    'currency' => $order->currency ?: 'PKR',
+                    'exchange_rate' => $order->exchange_rate ?: 1,
+                    'payment_method' => $order->payment_method ?: 'Manual Payment',
+                    'payment_reference' => $data['reference'] ?? null,
+                    'order_id' => $id,
+                    'customer_id' => $order->customer_id,
+                    'created_by' => $request->user()->id,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                $notificationType = 'payment_verified';
+            }
+            if ($order->customer_id) {
+                $userId = DB::table('customers')->where('id', $order->customer_id)->value('user_id');
+                if ($userId) DB::table('notifications')->insert([
+                    'user_id' => $userId,
+                    'type' => $notificationType,
+                    'message' => 'Payment for order ' . $order->reference . ' was ' . ($data['action'] === 'verify' ? 'verified' : 'rejected') . '.',
+                    'read' => false,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+            return response()->json(['data' => DB::table('orders')->where('id', $id)->first()]);
+        });
+
+        Route::put('/admin/bookings/{id}', function (Request $request, int $id) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $data = $request->validate([
+                'status' => ['required', Rule::in([
+                    'pending','confirmed','technician_assigned','inspection','in_progress',
+                    'waiting_for_parts','ready_for_delivery','completed','cancelled',
+                ])],
+                'technician_id' => ['nullable', 'integer', 'exists:technicians,id'],
+                'inspection_notes' => ['nullable', 'string', 'max:5000'],
+                'quotation_amount' => ['nullable', 'numeric', 'min:0'],
+                'estimated_completion_at' => ['nullable', 'date'],
+            ]);
+            $appointment = DB::table('appointments')->where('id', $id)->first();
+            abort_unless($appointment, 404);
+            if (! empty($data['technician_id'])) {
+                $conflict = DB::table('appointments')
+                    ->where('technician_id', $data['technician_id'])
+                    ->where('preferred_date', $appointment->preferred_date)
+                    ->where('preferred_time', $appointment->preferred_time)
+                    ->where('id', '!=', $id)
+                    ->whereNotIn('status', ['cancelled', 'completed'])
+                    ->exists();
+                if ($conflict) {
+                    throw ValidationException::withMessages(['technician_id' => 'This technician is already assigned for the selected slot.']);
+                }
+            }
+            DB::table('appointments')->where('id', $id)->update([...$data, 'updated_at' => now()]);
+            DB::table('appointment_status_histories')->insert([
+                'appointment_id' => $id,
+                'status' => $data['status'],
+                'notes' => $data['inspection_notes'] ?? null,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            return response()->json(['data' => DB::table('appointments')->where('id', $id)->first()]);
+        });
+
+        Route::post('/technician/jobs/{id}/status', function (Request $request, int $id) {
+            $role = DB::table('roles')->where('id', $request->user()->role_id)->value('name');
+            abort_unless($role === 'technician', 403);
+            $technicianId = DB::table('technicians')->where('user_id', $request->user()->id)->value('id');
+            abort_unless($technicianId && DB::table('appointments')->where('id', $id)->where('technician_id', $technicianId)->exists(), 403);
+            $data = $request->validate([
+                'status' => ['required', Rule::in(['inspection','in_progress','waiting_for_parts','ready_for_delivery','completed'])],
+                'inspection_notes' => ['nullable', 'string', 'max:5000'],
+            ]);
+            if ($data['status'] === 'completed' && empty(trim((string) ($data['inspection_notes'] ?? '')))) {
+                throw ValidationException::withMessages(['inspection_notes' => 'Completion notes are required.']);
+            }
+            DB::table('appointments')->where('id', $id)->update([...$data, 'updated_at' => now()]);
+            DB::table('appointment_status_histories')->insert([
+                'appointment_id' => $id,
+                'status' => $data['status'],
+                'notes' => $data['inspection_notes'] ?? null,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            return response()->json(['data' => DB::table('appointments')->where('id', $id)->first()]);
+        });
+    });
+});
