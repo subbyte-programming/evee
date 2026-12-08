@@ -14,7 +14,11 @@ import type { LucideIcon } from 'lucide-react'
 import axios from 'axios'
 import DepotOrderButton from './components/ui/depot-order-button'
 
-const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api/v1' })
+const api = axios.create({
+  baseURL: import.meta.env.VITE_API_BASE_URL
+    || import.meta.env.VITE_API_URL
+    || (import.meta.env.DEV ? 'http://127.0.0.1:8000/api/v1' : undefined),
+})
 const copyrightYear = new Date().getFullYear()
 
 /* ============================================================
@@ -266,6 +270,7 @@ function Header() {
       <nav id="primary-navigation" className={menuOpen ? 'nav-links open' : 'nav-links'} aria-label="Main navigation">
         <Link className={navLinkClass('/')} to="/" onClick={() => setMenuOpen(false)}>Home</Link>
         <Link className={navLinkClass('/vehicles')} to="/vehicles" onClick={() => setMenuOpen(false)}>Electric vehicles</Link>
+        <Link className={navLinkClass('/compare')} to="/compare" onClick={() => setMenuOpen(false)}>Compare</Link>
         <Link className={navLinkClass('/parts')} to="/parts" onClick={() => setMenuOpen(false)}>Parts</Link>
         <Link className={navLinkClass('/services')} to="/services" onClick={() => setMenuOpen(false)}>Services</Link>
         <Link className={navLinkClass('/contact')} to="/contact" onClick={() => setMenuOpen(false)}>About & contact</Link>
@@ -561,7 +566,7 @@ function Home() {
                   <p>{product.description || 'View availability and details from the EVEE catalog.'}</p>
                   <div className="lineup-card-footer">
                     <strong>{Number(product.price) > 0 ? `PKR ${Number(product.price).toLocaleString('en-PK')}` : 'Ask for price'}</strong>
-                    <Link to="/parts" aria-label={`Explore ${product.name}`}><ArrowRight size={17} /></Link>
+                    <Link to={`/vehicles/${product.id}`} aria-label={`Explore ${product.name}`}><ArrowRight size={17} /></Link>
                   </div>
                 </div>
               </motion.article>
@@ -763,6 +768,104 @@ function TrackPage() {
 /* ============================================================
    PARTS PAGE
    ============================================================ */
+function ProductDetailPage() {
+  const { id = '' } = useParams<{ id: string }>()
+  const [product, setProduct] = useState<any>(null)
+  const [error, setError] = useState('')
+  const [quantity, setQuantity] = useState(1)
+  const [cartMessage, setCartMessage] = useState('')
+
+  useEffect(() => {
+    if (!id) return
+    api.get<{ data: any }>(`/products/${id}`)
+      .then(({ data }) => setProduct(data.data))
+      .catch(() => setError('This product could not be found.'))
+  }, [id])
+
+  const addToCart = async () => {
+    if (!product) return
+    let sessionId = localStorage.getItem('evee_cart_session')
+    if (!sessionId) {
+      sessionId = `guest-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`
+      localStorage.setItem('evee_cart_session', sessionId)
+    }
+    try {
+      await api.post('/cart/items', { session_id: sessionId, product_id: product.id, quantity })
+      setCartMessage('Added to your EVEE cart.')
+    } catch (e: any) {
+      setCartMessage(e.response?.data?.message || 'Unable to add this product.')
+    }
+  }
+
+  if (error) return <><PageHeading eyebrow="PRODUCT" title="Product unavailable" copy={error} /><section className="section"><Link className="button" to="/vehicles">Back to vehicles</Link></section></>
+  if (!product) return <><PageHeading eyebrow="PRODUCT" title="Loading vehicle" copy="Fetching verified catalog data." /><section className="section"><p className="catalog-message">Loading product…</p></section></>
+
+  return <>
+    <PageHeading eyebrow={product.category?.name || 'EVEE PRODUCT'} title={product.name} copy={product.description || 'Verified EVEE catalog information.'} />
+    <section className="product-detail">
+      <div className="product-detail-gallery">
+        <div className="product-detail-art" aria-label="Generic electric scooter illustration">
+          <span className="product-art-note">ILLUSTRATION</span>
+          <div className="lineup-scooter"><span className="lineup-wheel lineup-wheel-a" /><span className="lineup-wheel lineup-wheel-b" /><span className="lineup-deck" /><span className="lineup-stem" /><span className="lineup-handle" /></div>
+        </div>
+      </div>
+      <div className="product-detail-info">
+        {product.sku && <span className="product-detail-sku">SKU {product.sku}</span>}
+        <h2>{Number(product.price) > 0 ? `PKR ${Number(product.price).toLocaleString('en-PK')}` : 'Ask for price'}</h2>
+        <p className={product.stock > 0 ? 'product-availability available' : 'product-availability'}>{product.stock > 0 ? `${product.stock} in stock` : 'Check availability'}</p>
+        <p>{product.description || 'No additional description is available.'}</p>
+        {product.specifications && <div className="product-specifications"><span>Available specifications</span><pre>{typeof product.specifications === 'string' ? product.specifications : JSON.stringify(product.specifications, null, 2)}</pre></div>}
+        <label className="product-quantity">Quantity<input type="number" min="1" max={Math.max(1, product.stock)} value={quantity} onChange={event => setQuantity(Math.max(1, Number(event.target.value) || 1))} /></label>
+        <DepotOrderButton label="Add to cart" doneLabel="Added" doneMessage={`${product.name} was added to your EVEE cart.`} disabled={product.stock <= 0} onAction={() => void addToCart()} />
+        {cartMessage && <p className="form-success" role="status">{cartMessage}</p>}
+      </div>
+    </section>
+  </>
+}
+
+function CompareProductsPage() {
+  const [products, setProducts] = useState<ProductRecord[]>([])
+  const [leftId, setLeftId] = useState('')
+  const [rightId, setRightId] = useState('')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    api.get<{ data: { data: ProductRecord[] } }>('/products', { params: { per_page: 50 } })
+      .then(({ data }) => {
+        setProducts(data.data.data)
+        if (data.data.data[0]) setLeftId(String(data.data.data[0].id))
+        if (data.data.data[1]) setRightId(String(data.data.data[1].id))
+      })
+      .catch(() => setError('Unable to load vehicle options.'))
+  }, [])
+
+  const left = products.find(product => String(product.id) === leftId)
+  const right = products.find(product => String(product.id) === rightId)
+
+  return <>
+    <PageHeading eyebrow="COMPARE" title="Compare EVEE products" copy="Only verified catalog fields are displayed. Unavailable specifications remain clearly marked." />
+    <section className="compare-section">
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="compare-selectors">
+        <label>First vehicle<select value={leftId} onChange={event => setLeftId(event.target.value)}><option value="">Select vehicle</option>{products.map(product => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
+        <label>Second vehicle<select value={rightId} onChange={event => setRightId(event.target.value)}><option value="">Select vehicle</option>{products.map(product => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
+      </div>
+      <div className="compare-grid">
+        {[left, right].map((product, index) => <article key={index} className="compare-card">
+          <span className="compare-index">{index === 0 ? 'A' : 'B'}</span>
+          <h2>{product?.name || 'Select a vehicle'}</h2>
+          <dl>
+            <div><dt>Starting price</dt><dd>{product ? (Number(product.price) > 0 ? `PKR ${Number(product.price).toLocaleString('en-PK')}` : 'Ask for price') : 'Unavailable'}</dd></div>
+            <div><dt>SKU</dt><dd>{product?.sku || 'Unavailable'}</dd></div>
+            <div><dt>Availability</dt><dd>{product ? (product.stock > 0 ? `${product.stock} in stock` : 'Check availability') : 'Unavailable'}</dd></div>
+            <div><dt>Description</dt><dd>{product?.description || 'Unavailable'}</dd></div>
+          </dl>
+        </article>)}
+      </div>
+    </section>
+  </>
+}
+
 function VehicleCatalogPage() {
   const [catalog, setCatalog] = useState<{ data: ProductRecord[]; current_page: number; last_page: number } | null>(null)
   const [loading, setLoading] = useState(true)
@@ -795,7 +898,7 @@ function VehicleCatalogPage() {
             <span>{product.sku ? `SKU ${product.sku}` : 'EVEE VEHICLE'}</span>
             <h3>{product.name}</h3>
             <p>{product.description || 'View this vehicle for availability and details.'}</p>
-            <div className="lineup-card-footer"><strong>{Number(product.price) > 0 ? `PKR ${Number(product.price).toLocaleString('en-PK')}` : 'Ask for price'}</strong><Link to="/booking" aria-label={`Enquire about ${product.name}`}><ArrowRight size={17} /></Link></div>
+            <div className="lineup-card-footer"><strong>{Number(product.price) > 0 ? `PKR ${Number(product.price).toLocaleString('en-PK')}` : 'Ask for price'}</strong><Link to={`/vehicles/${product.id}`} aria-label={`View ${product.name}`}><ArrowRight size={17} /></Link></div>
           </div>
         </article>)}
       </div>}
@@ -1507,6 +1610,8 @@ function AppShell() {
         <Route path="/services" element={<ServicesPage />} />
         <Route path="/parts" element={<PartsPage />} />
         <Route path="/vehicles" element={<VehicleCatalogPage />} />
+        <Route path="/vehicles/:id" element={<ProductDetailPage />} />
+        <Route path="/compare" element={<CompareProductsPage />} />
         <Route path="/cart" element={<CartPage />} />
         <Route path="/checkout" element={<CheckoutPage />} />
         <Route path="/account" element={<CustomerAccountPage />} />

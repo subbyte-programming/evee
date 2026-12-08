@@ -705,6 +705,32 @@ footer {
 .lineup-card-footer a:hover { background:#00c987;border-color:#00c987;color:#080a09 }
 .lineup-empty { min-height:180px;display:grid;place-items:center;border:1px solid #dde3df;color:#68716d }
 .vehicle-catalog-grid { max-width:1184px;margin:auto }
+.product-detail { max-width:1184px;margin:0 auto 100px;padding:0 28px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(320px,.9fr);gap:56px;align-items:start }
+.product-detail-art { position:relative;min-height:480px;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at 50% 75%,rgba(0,201,135,.16),transparent 58%),linear-gradient(145deg,#202523,#0d110f) }
+.product-detail-art .lineup-scooter { transform:scale(1.3) rotate(-4deg) }
+.product-art-note { position:absolute;top:20px;left:22px;color:#b9c0bd;font-size:9px;font-weight:800;letter-spacing:2px }
+.product-detail-info { padding:18px 0;color:#151918 }
+.product-detail-sku { color:#16805d;font-size:10px;font-weight:800;letter-spacing:1.5px }
+.product-detail-info h2 { margin:12px 0;font-size:clamp(28px,4vw,42px);letter-spacing:-1.5px }
+.product-detail-info>p { color:#68716d;line-height:1.7 }
+.product-availability { display:inline-flex;padding:7px 11px;border:1px solid #e6d9b8;background:#fff8e5;color:#836314;font-size:12px;font-weight:700 }
+.product-availability.available { border-color:#cce9d9;background:#eef9f2;color:#16805d }
+.product-specifications { margin:24px 0;padding-top:20px;border-top:1px solid #e7ece9 }
+.product-specifications>span { font-size:12px;font-weight:800 }
+.product-specifications pre { max-width:100%;overflow:auto;white-space:pre-wrap;color:#68716d;font:12px/1.6 inherit }
+.product-quantity { display:grid;max-width:160px;gap:8px;margin:24px 0 16px;font-size:12px;font-weight:700 }
+.product-quantity input,.compare-selectors select { min-height:44px;padding:0 12px;border:1px solid #d8e1dc;background:#fff;color:#151918;font:inherit }
+.compare-section { max-width:1184px;margin:0 auto 100px;padding:0 28px }
+.compare-selectors { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:24px }
+.compare-selectors label { display:grid;gap:8px;color:#53615b;font-size:12px;font-weight:700 }
+.compare-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px }
+.compare-card { position:relative;min-width:0;padding:28px;border:1px solid #dde3df;background:#fff }
+.compare-index { color:#16805d;font-size:10px;font-weight:800;letter-spacing:2px }
+.compare-card h2 { margin:10px 0 24px;color:#151918;font-size:24px }
+.compare-card dl { margin:0 }
+.compare-card dl>div { display:grid;grid-template-columns:minmax(100px,.7fr) minmax(0,1.3fr);gap:16px;padding:14px 0;border-top:1px solid #e7ece9 }
+.compare-card dt { color:#68716d;font-size:12px }
+.compare-card dd { margin:0;color:#151918;font-size:12px;line-height:1.6;overflow-wrap:anywhere }
 
 /* ---------- TUNNEL HERO ---------- */
 .tunnel-hero { min-height: 100svh; overflow: hidden; padding: 0; background: radial-gradient(ellipse at 72% 48%, rgba(0, 201, 135, 0.16), transparent 34%), radial-gradient(ellipse at center, #1a211e 0%, #0d110f 58%, #080a09 100%); }
@@ -845,6 +871,10 @@ footer {
   .lineup-heading h2 { font-size:44px;letter-spacing:-2.5px }
   .lineup-grid { grid-template-columns:1fr }
   .lineup-card-art { height:260px }
+  .product-detail { grid-template-columns:1fr;gap:24px;margin-bottom:70px;padding:0 18px }
+  .product-detail-art { min-height:360px }
+  .product-detail-info { padding:0 }
+  .compare-section { margin-bottom:70px;padding:0 18px }
   .dashboard-shell { background: #eaf3e6; }
   .glass-dashboard { display: block; padding: 8px; }
   .glass-rail { position: fixed; z-index: 30; left: 8px; right: 8px; bottom: 8px; top: auto; height: 68px; border-radius: 18px; padding: 8px; flex-direction: row; align-items: center; }
@@ -925,6 +955,8 @@ footer {
   footer { padding: 30px 18px; flex-direction: column; gap: 16px; text-align: center; }
   .page-heading { padding: 50px 18px 30px; }
   .page-heading h1 { letter-spacing: -2px; }
+  .compare-selectors,.compare-grid { grid-template-columns:1fr }
+  .compare-card { padding:22px 18px }
   .form-section { margin: 0 18px 60px; padding: 24px 18px; }
   .stepper span { font-size: 11px; }
   .form-grid { grid-template-columns: 1fr; }
