@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
-import type { FormEvent, PointerEvent as ReactPointerEvent } from 'react'
+import type { FormEvent } from 'react'
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { motion, useMotionValue, useReducedMotion, useScroll, useSpring, useTransform } from 'framer-motion'
-import type { MotionValue } from 'framer-motion'
+import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion'
 import {
   BatteryCharging, CalendarCheck, ChevronRight, CircleGauge, Menu, Phone,
   ShieldCheck, Wrench, X, Zap, LayoutDashboard, CalendarDays, Users,
   Package, ClipboardCheck, Search, Download,
-  ArrowRight, Box, CircleDollarSign, ArrowDown,
+  ArrowRight, Box, CircleDollarSign,
   Disc3, Lightbulb, Gauge, Battery, MapPin, Bike, Cog
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import axios from 'axios'
 import DepotOrderButton from './components/ui/depot-order-button'
+import EveeSideNav from './components/ui/evee-side-nav'
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL
@@ -42,19 +42,6 @@ const serviceIcons: Record<string, LucideIcon> = {
   'tyre-replacement': CircleGauge,
 }
 
-const tunnelCards = [
-  { title: 'Scooter service', label: 'EV CARE', icon: BatteryCharging },
-  { title: 'Bike maintenance', label: 'BIKE CARE', icon: Bike },
-  { title: 'Battery inspection', label: 'POWER SYSTEM', icon: BatteryCharging },
-  { title: 'Electrical diagnostics', label: 'ELECTRICAL', icon: Zap },
-  { title: 'Genuine parts', label: 'PARTS SUPPORT', icon: Package },
-  { title: 'Brake inspection', label: 'SAFETY CHECK', icon: Disc3 },
-  { title: 'Motor inspection', label: 'POWERTRAIN', icon: Cog },
-  { title: 'Expert technicians', label: 'WORKSHOP CARE', icon: Cog },
-  { title: 'Complete inspection', label: 'RIDE CHECK', icon: Bike },
-  { title: 'Tyre replacement', label: 'RIDE CHECK', icon: CircleGauge },
-]
-
 const vehicleTypes = [
   { id: 'scooter', label: 'EVEE Scooter', icon: BatteryCharging, note: 'Electric scooter service' },
   { id: 'bike', label: 'Motorcycle', icon: Bike, note: 'Ask about service availability' },
@@ -75,7 +62,33 @@ type ProductRecord = {
   description: string | null
   price: number | string
   stock: number
+  image?: string | null
   sku?: string | null
+}
+
+type SiteMediaPlacement = 'hero' | 'card' | 'banner' | 'gallery'
+
+type SiteMedia = {
+  id: number
+  placement: SiteMediaPlacement
+  slot: number | null
+  media_type: 'image' | 'video'
+  media_url: string
+  title: string
+  subtitle: string | null
+  description: string | null
+  alt_text: string | null
+  cta_label: string | null
+  cta_url: string | null
+  sort_order: number
+  is_active?: boolean
+  created_at?: string
+}
+
+type ProductCategory = {
+  id: number
+  name: string
+  slug: string
 }
 
 type BookingRecord = {
@@ -148,6 +161,59 @@ type TechnicianRecord = {
   created_at: string
 }
 
+function productImageUrl(image: string) {
+  if (/^https?:\/\//i.test(image)) return image
+  const origin = new URL(api.defaults.baseURL || window.location.origin, window.location.origin).origin
+  const path = image.startsWith('/') ? image : `/storage/${image.replace(/^storage\//, '')}`
+  return new URL(path, origin).toString()
+}
+
+function mediaCtaTarget(url: string | null) {
+  const value = url?.trim()
+  if (!value) return null
+  if (value.startsWith('/') && !value.startsWith('//')) return { href: value, external: false }
+  if (value.startsWith('#')) return { href: value, external: false }
+  try {
+    const target = new URL(value)
+    if (target.protocol === 'https:' || target.protocol === 'http:') return { href: target.toString(), external: true }
+  } catch {
+    return null
+  }
+  return null
+}
+
+function apiErrorMessage(error: unknown, fallback: string) {
+  if (!axios.isAxiosError(error)) return fallback
+  const response = error.response?.data as { message?: unknown; errors?: Record<string, unknown> } | undefined
+  if (typeof response?.message === 'string') return response.message
+  const firstFieldError = Object.values(response?.errors ?? {}).flat().find(value => typeof value === 'string')
+  return typeof firstFieldError === 'string' ? firstFieldError : fallback
+}
+
+function ProductArtwork({ product, className = '' }: { product: ProductRecord; className?: string }) {
+  const [imageFailed, setImageFailed] = useState(false)
+  const image = product.image ? productImageUrl(product.image) : ''
+
+  return (
+    <div className={`product-image-frame ${className}`}>
+      {image && !imageFailed ? (
+        <img
+          src={image}
+          alt={product.name}
+          loading="lazy"
+          decoding="async"
+          onError={() => setImageFailed(true)}
+        />
+      ) : (
+        <div className="product-image-empty" role="img" aria-label={`${product.name}: product image not supplied`}>
+          <Box size={34} strokeWidth={1.2} />
+          <span>Product image not supplied</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 type SaleRecord = {
   id: number
   reference: string
@@ -208,52 +274,6 @@ function useServiceCatalog() {
   return { services, loading, error }
 }
 
-type HeroStage = { width: number; height: number }
-type TunnelCard = { title: string; label: string; icon: LucideIcon }
-
-/* ============================================================
-   TUNNEL SERVICE CARD
-   ============================================================ */
-function TunnelServiceCard({ card, index, count, progress, pointer, stage, reducedMotion }: {
-  card: TunnelCard
-  index: number
-  count: number
-  progress: MotionValue<number>
-  pointer: { x: MotionValue<number>; y: MotionValue<number> }
-  stage: HeroStage
-  reducedMotion: boolean
-}) {
-  const angle = index * 137.5 * (Math.PI / 180)
-  const radiusX = stage.width * (stage.width < 700 ? 0.31 : 0.32)
-  const radiusY = stage.height * (stage.width < 700 ? 0.31 : 0.29)
-  const baseX = Math.cos(angle) * radiusX
-  const baseY = Math.sin(angle) * radiusY
-  const x = useTransform(pointer.x, [-1, 1], [baseX - 18, baseX + 18])
-  const y = useTransform(pointer.y, [-1, 1], [baseY - 14, baseY + 14])
-  const z = useTransform(progress, [0, 0.78, 1], reducedMotion ? [-80, -80, -80] : [-820 + index * 24, 80 + index * 16, 460])
-  const scale = useTransform(progress, [0, 0.78, 1], reducedMotion ? [0.84, 0.84, 0.84] : [0.45, 0.9, 1.55])
-  const opacity = useTransform(progress, [0, 0.18, 0.78, 1], reducedMotion ? [0.78, 0.78, 0.78, 0.78] : [0.42, 0.82, 0.88, 0])
-  const rotateZ = (index % 2 === 0 ? 1 : -1) * (3 + (index % 4) * 2)
-  const Icon = card.icon
-
-  return (
-    <motion.article
-      className="tunnel-service-card"
-      aria-hidden="true"
-      style={{ x, y, z, scale, opacity, rotateZ, zIndex: count - index }}
-    >
-      <div className={`tunnel-card-art tone-${index % 4}`}>
-        <span className="tunnel-card-orbit" />
-        <Icon size={34} strokeWidth={1.5} />
-        <span className="tunnel-card-spark" />
-      </div>
-      <span className="tunnel-card-label">{card.label}</span>
-      <strong>{card.title}</strong>
-      <span className="tunnel-card-index">EVEE · {String(index + 1).padStart(2, '0')}</span>
-    </motion.article>
-  )
-}
-
 /* ============================================================
    HEADER
    ============================================================ */
@@ -261,6 +281,9 @@ function Header() {
   const [menuOpen, setMenuOpen] = useState(false)
   const location = useLocation()
   const navLinkClass = (path: string) => location.pathname === path ? 'active' : undefined
+  useEffect(() => {
+    setMenuOpen(false)
+  }, [location.pathname])
   return (
     <header className="nav">
       <Link className="brand" to="/" aria-label="EVEE Service Center home">
@@ -269,14 +292,14 @@ function Header() {
       </Link>
       <nav id="primary-navigation" className={menuOpen ? 'nav-links open' : 'nav-links'} aria-label="Main navigation">
         <Link className={navLinkClass('/')} to="/" onClick={() => setMenuOpen(false)}>Home</Link>
-        <Link className={navLinkClass('/vehicles')} to="/vehicles" onClick={() => setMenuOpen(false)}>Electric vehicles</Link>
-        <Link className={navLinkClass('/compare')} to="/compare" onClick={() => setMenuOpen(false)}>Compare</Link>
-        <Link className={navLinkClass('/parts')} to="/parts" onClick={() => setMenuOpen(false)}>Parts</Link>
-        <Link className={navLinkClass('/services')} to="/services" onClick={() => setMenuOpen(false)}>Services</Link>
         <Link className={navLinkClass('/contact')} to="/contact" onClick={() => setMenuOpen(false)}>About & contact</Link>
+        <Link className={navLinkClass('/vehicles')} to="/vehicles" onClick={() => setMenuOpen(false)}>Products</Link>
+        <Link className={navLinkClass('/services')} to="/services" onClick={() => setMenuOpen(false)}>Services</Link>
+        <Link to="/#savings" onClick={() => setMenuOpen(false)}>Cost calculator</Link>
+        <Link className="mobile-nav-book" to="/booking" onClick={() => setMenuOpen(false)}>Book a service <ArrowRight size={16} /></Link>
       </nav>
       <div className="nav-actions">
-        <a className="phone-link" href="tel:+923194209660"><Phone size={17} /></a>
+        <a className="phone-link" href="tel:+923194209660" aria-label="Call EVEE service center"><Phone size={17} /></a>
         <Link className="nav-icon-link" to="/account" aria-label="Customer account"><Users size={18} /></Link>
         <Link className="nav-icon-link nav-cart" to="/cart" aria-label="Shopping cart"><Package size={18} /></Link>
         <Link className="button button-small nav-book" to="/booking">Book service</Link>
@@ -398,29 +421,13 @@ function VehicleShowcase() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45 }}
         >
-          <div className="vehicle-panel-art" aria-hidden="true">
-            {active === 'scooter' ? (
-              <div className="vehicle-art-scooter">
-                <div className="va-wheel va-wheel-rear" />
-                <div className="va-wheel va-wheel-front" />
-                <div className="va-deck" />
-                <div className="va-stem" />
-                <div className="va-handle" />
-                <div className="va-glow" />
-              </div>
-            ) : (
-              <div className="vehicle-art-bike">
-                <div className="vb-wheel vb-wheel-rear" />
-                <div className="vb-wheel vb-wheel-front" />
-                <div className="vb-tank" />
-                <div className="vb-frame" />
-                <div className="vb-seat" />
-                <div className="vb-handle" />
-                <div className="vb-exhaust" />
-                <div className="vb-glow" />
-              </div>
-            )}
-            <span className="vehicle-art-label">{active === 'scooter' ? 'EVEE ELECTRIC SCOOTER' : 'MOTORCYCLE SERVICE REQUEST'}</span>
+          <div className="vehicle-panel-art" aria-label={`${active === 'scooter' ? 'Electric scooter' : 'Motorcycle'} service request`}>
+            <div className="vehicle-service-visual">
+              {active === 'scooter' ? <BatteryCharging size={72} strokeWidth={1.1} /> : <Bike size={72} strokeWidth={1.1} />}
+              <span>WORKSHOP SERVICE REQUEST</span>
+              <strong>{active === 'scooter' ? 'Electric scooter' : 'Motorcycle'}</strong>
+              <small>Inspection confirmed after assessment</small>
+            </div>
           </div>
 
           <div className="vehicle-panel-info">
@@ -445,46 +452,318 @@ function VehicleShowcase() {
 }
 
 /* ============================================================
+   SAVINGS CALCULATOR
+   ============================================================ */
+const formatPKR = (amount: number) => new Intl.NumberFormat('en-PK', {
+  style: 'currency',
+  currency: 'PKR',
+  maximumFractionDigits: 0,
+}).format(amount)
+
+function SavingsCalculator() {
+  const [assumptions, setAssumptions] = useState({
+    dailyDistance: '',
+    petrolPrice: '',
+    petrolEfficiency: '',
+    electricityPrice: '',
+    evConsumption: '',
+    petrolMaintenance: '',
+    evMaintenance: '',
+  })
+
+  const dailyDistance = Number(assumptions.dailyDistance)
+  const petrolPrice = Number(assumptions.petrolPrice)
+  const petrolEfficiency = Number(assumptions.petrolEfficiency)
+  const electricityPrice = Number(assumptions.electricityPrice)
+  const evConsumption = Number(assumptions.evConsumption)
+  const petrolMaintenance = Number(assumptions.petrolMaintenance)
+  const evMaintenance = Number(assumptions.evMaintenance)
+  const hasAllInputs = Object.values(assumptions).every(value => value.trim() !== '' && Number.isFinite(Number(value)) && Number(value) >= 0)
+  const inputsInRange = hasAllInputs
+    && dailyDistance > 0
+    && petrolPrice > 0
+    && petrolEfficiency > 0
+    && electricityPrice > 0
+    && evConsumption > 0
+
+  const annualDistance = dailyDistance * 365
+  const annualPetrolCost = annualDistance / petrolEfficiency * petrolPrice + petrolMaintenance * 12
+  const annualEvCost = annualDistance * evConsumption / 100 * electricityPrice + evMaintenance * 12
+  const difference = annualPetrolCost - annualEvCost
+  const canCalculate = inputsInRange
+    && Number.isFinite(annualDistance)
+    && Number.isFinite(annualPetrolCost)
+    && Number.isFinite(annualEvCost)
+    && Number.isFinite(difference)
+
+  const fields = [
+    { key: 'dailyDistance', label: 'Daily distance', unit: 'km / day' },
+    { key: 'petrolPrice', label: 'Petrol price', unit: 'PKR / litre' },
+    { key: 'petrolEfficiency', label: 'Petrol bike efficiency', unit: 'km / litre' },
+    { key: 'electricityPrice', label: 'Electricity cost', unit: 'PKR / unit' },
+    { key: 'evConsumption', label: 'EV energy use', unit: 'kWh / 100 km' },
+    { key: 'petrolMaintenance', label: 'Petrol maintenance', unit: 'PKR / month' },
+    { key: 'evMaintenance', label: 'EV maintenance', unit: 'PKR / month' },
+  ] as const
+
+  return (
+    <section className="savings-section" id="savings" aria-labelledby="savings-title">
+      <div className="savings-heading">
+        <span className="eyebrow">YOUR ROUTE / YOUR ASSUMPTIONS</span>
+        <h2 id="savings-title">Make the numbers<br /><em>your own.</em></h2>
+        <p>Compare estimated yearly running costs using values you provide. No vehicle performance or savings figures are assumed.</p>
+      </div>
+      <div className="savings-calculator">
+        <div className="savings-inputs">
+          {fields.map(({ key, label, unit }) => (
+            <label className="savings-field" key={key}>
+              <span>{label}</span>
+              <span className="savings-input-wrap">
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  inputMode="decimal"
+                  value={assumptions[key]}
+                  onChange={event => setAssumptions(current => ({ ...current, [key]: event.target.value }))}
+                  aria-label={`${label}, ${unit}`}
+                />
+                <small>{unit}</small>
+              </span>
+            </label>
+          ))}
+        </div>
+        <div className="savings-results" aria-live="polite">
+          <span className="savings-result-label">ESTIMATED ANNUAL COST</span>
+          {canCalculate ? (
+            <>
+              <div className="savings-cost-row"><span>Petrol bike</span><strong>{formatPKR(annualPetrolCost)}</strong></div>
+              <div className="savings-cost-row"><span>Electric vehicle</span><strong>{formatPKR(annualEvCost)}</strong></div>
+              <div className="savings-total">
+                <span>{difference >= 0 ? 'Estimated annual savings' : 'Estimated additional EV cost'}</span>
+                <strong>{formatPKR(Math.abs(difference))}</strong>
+              </div>
+            </>
+          ) : (
+            <p className="savings-empty">Enter all seven values. Monthly maintenance can be zero; distance, prices, efficiency, and energy use must be greater than zero.</p>
+          )}
+          <small className="savings-disclaimer">Uses a 365-day year and your inputs only. Excludes purchase price, financing, insurance, and costs not entered above. This is an estimate, not a quote.</small>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function FAQSection() {
+  const questions = [
+    {
+      question: 'How do I request workshop service?',
+      answer: 'Use the booking form to share your contact details, vehicle information, and preferred appointment slot. The workshop reviews the request and confirms next steps.',
+    },
+    {
+      question: 'Where can I see current EVEE product information?',
+      answer: 'Browse the product catalog for details currently published by EVEE. Price, stock, images, and specifications appear only when supplied in the catalog.',
+    },
+    {
+      question: 'Can I add a product to my cart?',
+      answer: 'Open a product page to review its current availability. Add to cart is disabled when the catalog reports no stock, and the order is submitted through the existing cart flow.',
+    },
+  ]
+
+  return (
+    <section className="faq-section" aria-labelledby="faq-title">
+      <div className="faq-heading">
+        <span className="eyebrow">GOOD TO KNOW</span>
+        <h2 id="faq-title">Clear answers.<br /><em>No guesswork.</em></h2>
+      </div>
+      <div className="faq-list">
+        {questions.map(({ question, answer }) => (
+          <details className="faq-item" key={question}>
+            <summary>{question}<span aria-hidden="true">+</span></summary>
+            <p>{answer}</p>
+          </details>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+/* ============================================================
+   SITE MEDIA
+   ============================================================ */
+function SiteMediaElement({ media, className = '', hero = false, autoPlayVideo = true }: { media: SiteMedia; className?: string; hero?: boolean; autoPlayVideo?: boolean }) {
+  const src = productImageUrl(media.media_url)
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const [playbackBlocked, setPlaybackBlocked] = useState(false)
+
+  useEffect(() => {
+    const video = videoRef.current
+    if (!hero || !video) return
+    if (!autoPlayVideo) {
+      video.pause()
+      return
+    }
+    void video.play().then(() => setPlaybackBlocked(false)).catch((error: unknown) => {
+      if (error instanceof DOMException && error.name === 'AbortError') return
+      setPlaybackBlocked(true)
+    })
+  }, [autoPlayVideo, hero, media.id])
+
+  if (media.media_type === 'video') {
+    return (
+      <video
+        ref={videoRef}
+        className={className}
+        src={src}
+        aria-label={media.alt_text || media.title}
+        autoPlay={hero && autoPlayVideo}
+        loop={hero}
+        muted={hero}
+        playsInline
+        preload={hero ? 'auto' : 'metadata'}
+        controls={!hero || !autoPlayVideo || playbackBlocked}
+      />
+    )
+  }
+  return <img className={className} src={src} alt={media.alt_text || media.title} loading={hero ? 'eager' : 'lazy'} decoding="async" />
+}
+
+function MediaAction({ media, className = 'text-link' }: { media: SiteMedia; className?: string }) {
+  const target = mediaCtaTarget(media.cta_url)
+  if (!target || !media.cta_label) return null
+  const content = <>{media.cta_label} <ArrowRight size={16} /></>
+  return target.external
+    ? <a className={className} href={target.href} target="_blank" rel="noopener noreferrer">{content}</a>
+    : <Link className={className} to={target.href}>{content}</Link>
+}
+
+function HomeHeroCarousel({ slides }: { slides: SiteMedia[] }) {
+  const prefersReducedMotion = useReducedMotion()
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [paused, setPaused] = useState(false)
+  const current = slides[activeIndex] ?? null
+
+  useEffect(() => {
+    if (paused || prefersReducedMotion || slides.length < 2 || current?.media_type === 'video') return
+    const timer = window.setInterval(() => {
+      setActiveIndex(index => (index + 1) % slides.length)
+    }, 6500)
+    return () => window.clearInterval(timer)
+  }, [current?.media_type, paused, prefersReducedMotion, slides.length])
+
+  return (
+    <section className="home-page-hero" aria-labelledby="hero-title">
+      <div className="home-banner-frame" role="region" aria-label="Featured EVEE media">
+        <div className="home-banner-media">
+          {current
+            ? <SiteMediaElement media={current} className="home-banner-asset" hero autoPlayVideo={!paused && !prefersReducedMotion} />
+            : <img className="home-banner-asset" src="/images/evee-service-banner.jpeg" alt="EVEE Service Center banner featuring electric scooters, workshop services, phone number, and Karachi address." fetchPriority="high" decoding="async" />}
+        </div>
+      </div>
+      {slides.length > 1 && (
+        <div className="home-carousel-controls" role="group" aria-label="Featured slides">
+          <button type="button" className="home-carousel-arrow previous" aria-label="Previous hero slide" onClick={() => setActiveIndex(index => (index - 1 + slides.length) % slides.length)}><ChevronRight size={19} /></button>
+          <div className="home-carousel-dots" role="group" aria-label="Choose hero slide">
+            {slides.map((slide, index) => (
+              <button key={slide.id} type="button" className={index === activeIndex ? 'active' : ''} aria-label={`Show slide ${index + 1}: ${slide.title}`} aria-pressed={index === activeIndex} onClick={() => setActiveIndex(index)} />
+            ))}
+          </div>
+          <button type="button" className="home-carousel-toggle" onClick={() => setPaused(value => !value)}>{paused ? 'Play' : 'Pause'} slideshow</button>
+          <button type="button" className="home-carousel-arrow" aria-label="Next hero slide" onClick={() => setActiveIndex(index => (index + 1) % slides.length)}><ChevronRight size={19} /></button>
+        </div>
+      )}
+      <div className={`home-hero-content${slides.length > 1 ? ' with-carousel-controls' : ''}`} aria-live="off">
+        <div className="home-hero-copy">
+          <span className="eyebrow">{current?.subtitle || 'EVEE ELECTRIC MOBILITY · KARACHI'}</span>
+          <h1 id="hero-title">{current?.title || <>Care for every<br /><em>EVEE ride.</em></>}</h1>
+          <p>{current?.description || 'Explore the current EVEE catalog, get workshop support, and find genuine parts for your ride.'}</p>
+          <div className="hero-actions">
+            {current?.cta_label && current.cta_url
+              ? <MediaAction media={current} className="button hero-primary" />
+              : <Link className="button hero-primary" to="/vehicles">Explore vehicles <ArrowRight size={17} /></Link>}
+            <Link className="hero-secondary" to="/booking">Book a service <ArrowRight size={16} /></Link>
+          </div>
+        </div>
+        <div className="home-hero-location"><MapPin size={17} /><span>F.B. Area, Karachi</span><a href="tel:+923194209660">0319-4209660</a></div>
+      </div>
+    </section>
+  )
+}
+
+function HomepageMediaSections({ media }: { media: SiteMedia[] }) {
+  const cards = media.filter(item => item.placement === 'card')
+  const banners = media.filter(item => item.placement === 'banner')
+  const gallery = media.filter(item => item.placement === 'gallery')
+
+  return (
+    <>
+      {cards.length > 0 && (
+        <section className="cms-home-media-cards" aria-labelledby="cms-cards-title">
+          <div className="cms-home-media-heading"><span className="eyebrow">EVEE / UPDATES</span><h2 id="cms-cards-title">More from EVEE.</h2><p>News, stories and product highlights from the EVEE team.</p></div>
+          <div className="cms-home-card-grid">
+            {cards.map(item => (
+              <article className="cms-home-media-card" key={item.id}>
+                <div className="cms-media-card-frame"><SiteMediaElement media={item} /></div>
+                <div className="cms-media-card-copy"><span>{item.subtitle || 'EVEE UPDATE'}</span><h3>{item.title}</h3>{item.description && <p>{item.description}</p>}<MediaAction media={item} /></div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+      {banners.map(item => (
+        <section className="cms-home-banner-section" key={item.id} aria-label={item.title}>
+          <div className="cms-home-banner-media"><SiteMediaElement media={item} /></div>
+          <div className="cms-home-banner-copy"><span className="eyebrow">{item.subtitle || 'EVEE / FEATURED'}</span><h2>{item.title}</h2>{item.description && <p>{item.description}</p>}<MediaAction media={item} className="button hero-primary" /></div>
+        </section>
+      ))}
+      {gallery.length > 0 && (
+        <section className="cms-home-gallery" aria-labelledby="cms-gallery-title">
+          <div className="cms-home-media-heading"><span className="eyebrow">EVEE / GALLERY</span><h2 id="cms-gallery-title">Ride smart. Ride EVEE.</h2><p>Photos and videos from the EVEE team.</p></div>
+          <div className="cms-home-gallery-grid">
+            {gallery.map(item => <article className="cms-home-gallery-item" key={item.id}><SiteMediaElement media={item} /><div><span>{item.subtitle || 'EVEE'}</span><h3>{item.title}</h3></div></article>)}
+          </div>
+        </section>
+      )}
+    </>
+  )
+}
+
+/* ============================================================
    HOME PAGE
    ============================================================ */
 function Home() {
   const reduceMotion = useReducedMotion()
   const { scrollYProgress } = useScroll()
-  const heroRef = useRef<HTMLElement>(null)
-  const stageRef = useRef<HTMLDivElement>(null)
-  const [stage, setStage] = useState<HeroStage>({ width: 1440, height: 900 })
-  const { scrollYProgress: heroScroll } = useScroll({ target: heroRef, offset: ['start start', 'end start'] })
-  const smoothHeroScroll = useSpring(heroScroll, { stiffness: 80, damping: 30, restDelta: 0.0001 })
-  const rawPointerX = useMotionValue(0)
-  const rawPointerY = useMotionValue(0)
-  const pointer = {
-    x: useSpring(rawPointerX, { stiffness: 60, damping: 25, mass: 0.5 }),
-    y: useSpring(rawPointerY, { stiffness: 60, damping: 25, mass: 0.5 }),
-  }
-  const titleScale = useTransform(smoothHeroScroll, [0, 0.7, 1], [1, 1.05, 1.16])
-  const titleOpacity = useTransform(smoothHeroScroll, [0, 0.1, 0.76, 1], [1, 1, 0.82, 0.12])
-  const promptOpacity = useTransform(smoothHeroScroll, [0, 0.2], [1, 0])
   const [activeComponent, setActiveComponent] = useState('Battery')
   const [lineup, setLineup] = useState<ProductRecord[]>([])
-
-  useEffect(() => {
-    const element = stageRef.current
-    if (!element) return
-    const observer = new ResizeObserver(([entry]) => {
-      setStage({ width: entry.contentRect.width, height: entry.contentRect.height })
-    })
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
+  const [lineupLoading, setLineupLoading] = useState(true)
+  const [lineupError, setLineupError] = useState('')
+  const [siteMedia, setSiteMedia] = useState<SiteMedia[]>([])
+  const [siteMediaError, setSiteMediaError] = useState('')
 
   useEffect(() => {
     let active = true
     api.get<{ data: { data: ProductRecord[] } }>('/products', { params: { per_page: 6 } })
       .then(({ data }) => { if (active) setLineup(data.data.data) })
-      .catch(() => { if (active) setLineup([]) })
+      .catch((catalogError: unknown) => {
+        if (active) setLineupError(apiErrorMessage(catalogError, 'Unable to load published EVEE products.'))
+      })
+      .finally(() => { if (active) setLineupLoading(false) })
     return () => { active = false }
   }, [])
-
+  useEffect(() => {
+    let active = true
+    api.get<{ data: SiteMedia[] }>('/cms/media')
+      .then(({ data }) => { if (active) setSiteMedia(data.data) })
+      .catch((mediaError: unknown) => {
+        if (active) setSiteMediaError(apiErrorMessage(mediaError, 'Homepage media is temporarily unavailable.'))
+      })
+    return () => { active = false }
+  }, [])
+  const heroSlides = siteMedia
+    .filter(item => item.placement === 'hero')
+    .sort((a, b) => (a.slot ?? 5) - (b.slot ?? 5) || a.sort_order - b.sort_order)
+    .slice(0, 4)
   const componentInfo: Record<string, { icon: typeof Battery; description: string }> = {
     Battery: { icon: Battery, description: 'Battery condition and charging concerns are checked during a scooter service inspection.' },
     Motor: { icon: Gauge, description: 'Scooter motors and bike engines are assessed by a technician as part of diagnostics.' },
@@ -492,54 +771,52 @@ function Home() {
     Lighting: { icon: Lightbulb, description: 'Lighting and electrical concerns on both vehicle types can be inspected at the workshop.' },
   }
   const ActiveComponentIcon = componentInfo[activeComponent].icon
-  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (reduceMotion) return
-    const bounds = event.currentTarget.getBoundingClientRect()
-    rawPointerX.set(((event.clientX - bounds.left) / bounds.width - 0.5) * 2)
-    rawPointerY.set(((event.clientY - bounds.top) / bounds.height - 0.5) * 2)
-  }
-  const resetPointer = () => { rawPointerX.set(0); rawPointerY.set(0) }
 
   return (
     <main className="cinematic-home">
       <motion.div className="scroll-progress" style={{ scaleX: scrollYProgress }} aria-hidden="true" />
 
-      <section ref={heroRef} className="cinematic-hero tunnel-hero" aria-labelledby="hero-title">
-        <div className="tunnel-stage" ref={stageRef} onPointerMove={handlePointerMove} onPointerLeave={resetPointer}>
-          <div className="tunnel-grid" aria-hidden="true" />
-          <div className="tunnel-ring tunnel-ring-outer" aria-hidden="true" />
-          <div className="tunnel-ring tunnel-ring-inner" aria-hidden="true" />
-          <div className="tunnel-card-plane" aria-hidden="true">
-            {tunnelCards.map((card, index) => (
-              <TunnelServiceCard key={card.title} card={card} index={index} count={tunnelCards.length} progress={smoothHeroScroll} pointer={pointer} stage={stage} reducedMotion={Boolean(reduceMotion)} />
-            ))}
-          </div>
-          <motion.div className="tunnel-copy" style={reduceMotion ? undefined : { scale: titleScale, opacity: titleOpacity }}>
-            <span className="eyebrow">EVEE ELECTRIC MOBILITY <i /></span>
-            <h1 id="hero-title">THE NEXT MOVE<br /><em>IS ELECTRIC.</em></h1>
-            <p>Discover a smarter way to move. Explore electric mobility designed for modern life.</p>
-            <div className="hero-actions">
-              <Link className="button hero-primary" to="/vehicles">Explore vehicles <ArrowRight size={17} /></Link>
-              <a className="hero-secondary" href="#lineup-title">Discover EVEE <ArrowDown size={16} /></a>
-            </div>
-            <div className="hero-location"><MapPin size={14} /> F.B. Area, Karachi <span /> Ride smart. Ride EVEE.</div>
-          </motion.div>
-          <motion.div className="tunnel-scroll-prompt" style={reduceMotion ? undefined : { opacity: promptOpacity }} aria-hidden="true">
-            <span>SCROLL TO EXPLORE</span><ArrowDown size={16} />
-          </motion.div>
-          <span className="tunnel-coordinate" aria-hidden="true">EVEE / SCOOTER + BIKE STUDIO / KARACHI</span>
-        </div>
+      <HomeHeroCarousel slides={heroSlides} />
+      {siteMediaError && <p className="cms-media-status" role="status">{siteMediaError} Showing the default EVEE banner.</p>}
+
+      <section className="home-trust-strip" aria-label="EVEE service options">
+        <Link className="trust-item" to="/services">
+          <span className="trust-icon"><Wrench size={19} /></span>
+          <span><small>Workshop care</small><strong>Expert inspections</strong></span>
+          <ArrowRight size={16} />
+        </Link>
+        <Link className="trust-item" to="/parts">
+          <span className="trust-icon"><Package size={19} /></span>
+          <span><small>Parts support</small><strong>Fitment guidance</strong></span>
+          <ArrowRight size={16} />
+        </Link>
+        <Link className="trust-item" to="/track">
+          <span className="trust-icon"><ShieldCheck size={19} /></span>
+          <span><small>Stay informed</small><strong>Track your service</strong></span>
+          <ArrowRight size={16} />
+        </Link>
+        <a className="trust-item" href="tel:+923194209660">
+          <span className="trust-icon"><Phone size={19} /></span>
+          <span><small>Speak to the team</small><strong>0319-4209660</strong></span>
+          <ArrowRight size={16} />
+        </a>
       </section>
+
+      <HomepageMediaSections media={siteMedia} />
 
       <section className="lineup-section" aria-labelledby="lineup-title">
         <div className="lineup-heading">
           <div>
             <span className="eyebrow">THE EVEE LINEUP / CURRENT CATALOG</span>
-            <h2 id="lineup-title">Built for the<br /><em>next move.</em></h2>
+            <h2 id="lineup-title">Explore current<br /><em>EVEE products.</em></h2>
           </div>
           <Link className="text-link" to="/vehicles">View all vehicles <ArrowRight size={16} /></Link>
         </div>
-        {lineup.length > 0 ? (
+        {lineupLoading ? (
+          <p className="catalog-message" role="status">Loading published EVEE products…</p>
+        ) : lineupError ? (
+          <p className="form-error catalog-message" role="alert">{lineupError}</p>
+        ) : lineup.length > 0 ? (
           <div className="lineup-grid">
             {lineup.slice(0, 4).map((product, index) => (
               <motion.article
@@ -550,15 +827,9 @@ function Home() {
                 viewport={{ once: true, amount: 0.25 }}
                 transition={{ duration: 0.5, delay: index * 0.08 }}
               >
-                <div className="lineup-card-art" aria-hidden="true">
+                <div className="lineup-card-art">
                   <span className="lineup-card-number">{String(index + 1).padStart(2, '0')}</span>
-                  <div className="lineup-scooter">
-                    <span className="lineup-wheel lineup-wheel-a" />
-                    <span className="lineup-wheel lineup-wheel-b" />
-                    <span className="lineup-deck" />
-                    <span className="lineup-stem" />
-                    <span className="lineup-handle" />
-                  </div>
+                  <ProductArtwork product={product} />
                 </div>
                 <div className="lineup-card-info">
                   <span>{product.sku ? `SKU ${product.sku}` : 'EVEE PRODUCT'}</span>
@@ -577,9 +848,19 @@ function Home() {
         )}
       </section>
 
+      <SavingsCalculator />
+
       <section className="machine-section" id="experience">
         <div className="machine-copy"><span className="eyebrow">THE MACHINE / 01</span><h2>Precision in<br />every detail.</h2><p>Thoughtful inspection and careful service for your electric scooter or petrol bike — keeping every ride ready for the road.</p><Link to="/services" className="text-link">Explore service care <ArrowRight size={16} /></Link></div>
-        <div className="machine-art" aria-hidden="true"><div className="machine-light" /><div className="machine-wheel machine-wheel-a" /><div className="machine-wheel machine-wheel-b" /><div className="machine-frame" /><div className="machine-fork" /><div className="machine-handle" /><span>EV / SCOOTER + BIKE STUDIO</span></div>
+        <div className="machine-art" aria-label="Workshop inspection systems">
+          <div className="machine-light" />
+          <div className="machine-system-grid">
+            {([['Battery', BatteryCharging], ['Motor', Cog], ['Electrical', Zap], ['Brakes', Disc3]] as const).map(([label, Icon]) => (
+              <div key={label}><Icon size={28} strokeWidth={1.4} /><span>{label}</span></div>
+            ))}
+          </div>
+          <span>POWER / ELECTRICAL / BRAKING / DRIVE</span>
+        </div>
       </section>
 
       <section className="engineering-section">
@@ -608,6 +889,8 @@ function Home() {
 
       <ServiceTimeline />
 
+      <FAQSection />
+
       <section className="cinematic-cta">
         <div className="cta-light" /><span className="eyebrow">EVEE SERVICE CENTER / KARACHI</span><h2>KEEP MOVING.<br /><em>WE'LL TAKE CARE OF THE REST.</em></h2><p>Professional electric scooter and petrol bike service, right here in F.B. Area.</p><div className="hero-actions"><Link className="button hero-primary" to="/booking">Book your service <ArrowRight size={17} /></Link><a className="cta-phone" href="tel:+923194209660"><Phone size={16} /> 0319-4209660</a></div>
       </section>
@@ -619,7 +902,23 @@ function Home() {
    PAGE HEADING
    ============================================================ */
 function PageHeading({ eyebrow, title, copy }: { eyebrow: string; title: string; copy: string }) {
-  return <section className="page-heading"><span>{eyebrow}</span><h1>{title}</h1><p>{copy}</p></section>
+  return (
+    <section className="page-heading">
+      <div className="page-heading-copy">
+        <span className="eyebrow">{eyebrow}</span>
+        <h1>{title}</h1>
+        <p>{copy}</p>
+      </div>
+      <div className="page-heading-media">
+        <img
+          src="/images/evee-service-banner.jpeg"
+          alt="EVEE scooters and service center banner."
+          loading="lazy"
+          decoding="async"
+        />
+      </div>
+    </section>
+  )
 }
 
 /* ============================================================
@@ -636,12 +935,20 @@ function ServicesPage() {
         {error && <p className="form-error catalog-message" role="alert">{error}</p>}
         {!loading && !error && services.length === 0 && <p className="catalog-message">No services are available right now. Please contact the service center.</p>}
         {!loading && !error && services.length > 0 && <div className="service-grid">
-          {services.map(({ id, slug, name, description }) => {
+          {services.map(({ id, slug, name, description, price, duration_minutes }) => {
             const Icon = serviceIcons[slug] ?? Wrench
+            const servicePrice = price === null || price === undefined ? null : Number(price)
+            const serviceDuration = typeof duration_minutes === 'number' && Number.isFinite(duration_minutes) ? duration_minutes : null
             return <article className="service-card" key={id}>
               <div className="icon-box"><Icon /></div>
               <h3>{name}</h3>
               <p>{description}</p>
+              {(servicePrice !== null && Number.isFinite(servicePrice) || serviceDuration !== null) && (
+                <div className="service-card-details">
+                  {servicePrice !== null && Number.isFinite(servicePrice) && <span>{formatPKR(servicePrice)}</span>}
+                  {serviceDuration !== null && <span>{serviceDuration} min</span>}
+                </div>
+              )}
               <Link to="/booking">Request service <ChevronRight size={15} /></Link>
             </article>
           })}
@@ -657,24 +964,40 @@ function ServicesPage() {
 function BookingPage() {
   const navigate = useNavigate()
   const catalog = useServiceCatalog()
-  const [availableSlots, setAvailableSlots] = useState<string[]>(['09:00','10:30','12:00','14:00','16:00'])
+  const [availableSlots, setAvailableSlots] = useState<string[]>([])
+  const [availabilityLoading, setAvailabilityLoading] = useState(false)
+  const [availabilityError, setAvailabilityError] = useState('')
   const [minimumBookingDate] = useState(() => {
     const now = new Date()
     return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
   })
   const [step, setStep] = useState(1)
   const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const submissionInProgress = useRef(false)
   const [reference, setReference] = useState('')
-  const [form, setForm] = useState({ customer_name: '', phone: '', email: '', address: '', scooter_model: '', registration_number: '', problem_description: '', service_id: '', preferred_date: '', preferred_time: '09:00' })
+  const [form, setForm] = useState({ customer_name: '', phone: '', email: '', address: '', scooter_model: '', registration_number: '', problem_description: '', service_id: '', preferred_date: '', preferred_time: '' })
   useEffect(() => {
     if (!form.preferred_date) return
-    api.get('/bookings/availability', { params: { date: form.preferred_date } })
+
+    const controller = new AbortController()
+    api.get<{ data: { available_slots: string[] } }>('/bookings/availability', {
+      params: { date: form.preferred_date },
+      signal: controller.signal,
+    })
       .then(({ data }) => {
-        const slots = data.data.available_slots as string[]
-        setAvailableSlots(slots)
-        setForm(current => ({ ...current, preferred_time: slots.includes(current.preferred_time) ? current.preferred_time : (slots[0] || '') }))
+        setAvailableSlots(data.data.available_slots)
       })
-      .catch(() => setAvailableSlots([]))
+      .catch((availabilityRequestError: unknown) => {
+        if (axios.isCancel(availabilityRequestError)) return
+        setAvailableSlots([])
+        setAvailabilityError(apiErrorMessage(availabilityRequestError, 'Unable to check appointment availability. Please try another date.'))
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setAvailabilityLoading(false)
+      })
+
+    return () => controller.abort()
   }, [form.preferred_date])
   const update = (key: string, value: string) => setForm(current => ({ ...current, [key]: value }))
   const continueBooking = () => {
@@ -694,15 +1017,26 @@ function BookingPage() {
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     setError('')
-    if (!form.preferred_date || !form.service_id) {
-      setError('Choose a preferred date and service before confirming.')
+    if (submissionInProgress.current) return
+    if (!form.preferred_date || !form.service_id || !form.preferred_time) {
+      setError('Choose a service, date and available appointment time before confirming.')
       return
     }
+    if (availabilityLoading || availabilityError || !availableSlots.includes(form.preferred_time)) {
+      setError('Please choose a time from the currently available appointment slots.')
+      return
+    }
+
+    submissionInProgress.current = true
+    setSubmitting(true)
     try {
       const { data } = await api.post('/bookings', form)
       setReference(data.data.reference)
-    } catch (e: any) {
-      setError(e.response?.data?.message || 'Unable to submit booking.')
+    } catch (bookingError: unknown) {
+      setError(apiErrorMessage(bookingError, 'Unable to submit booking. Please review your details and try again.'))
+    } finally {
+      submissionInProgress.current = false
+      setSubmitting(false)
     }
   }
   if (reference) return <><PageHeading eyebrow="BOOKING CONFIRMED" title="Your request is saved" copy={`Reference: ${reference}`} /><section className="form-section"><div className="success-box"><ShieldCheck /><h2>Thank you</h2><p>Keep this booking reference for service tracking.</p><button className="button" onClick={() => navigate('/track')}>Track Service</button></div></section></>
@@ -713,9 +1047,9 @@ function BookingPage() {
         <div className="stepper" aria-label="Booking progress"><span aria-current={step === 1 ? 'step' : undefined} className={step >= 1 ? 'active' : ''}>1. Customer</span><span aria-current={step === 2 ? 'step' : undefined} className={step >= 2 ? 'active' : ''}>2. Vehicle</span><span aria-current={step === 3 ? 'step' : undefined} className={step >= 3 ? 'active' : ''}>3. Appointment</span></div>
         {step === 1 && <div className="form-grid"><label>Full name<input required value={form.customer_name} onChange={e => update('customer_name', e.target.value)} /></label><label>Phone<input required value={form.phone} onChange={e => update('phone', e.target.value)} /></label><label>Email<input type="email" value={form.email} onChange={e => update('email', e.target.value)} /></label><label>Address<input value={form.address} onChange={e => update('address', e.target.value)} /></label></div>}
         {step === 2 && <div className="form-grid"><label>Vehicle type and model<input required value={form.scooter_model} onChange={e => update('scooter_model', e.target.value)} placeholder="e.g. EVEE electric scooter or motorcycle model" /></label><label>Registration number<input value={form.registration_number} onChange={e => update('registration_number', e.target.value)} /></label><label className="full">What should we inspect?<textarea value={form.problem_description} onChange={e => update('problem_description', e.target.value)} /></label></div>}
-        {step === 3 && <div className="form-grid"><label>Preferred date<input required type="date" min={minimumBookingDate} value={form.preferred_date} onChange={e => update('preferred_date', e.target.value)} /></label><label>Appointment slot<select value={form.preferred_time} onChange={e => update('preferred_time', e.target.value)} disabled={availableSlots.length === 0}>{availableSlots.map(slot => <option key={slot}>{slot}</option>)}</select></label><label>Service category<select required value={form.service_id} onChange={e => update('service_id', e.target.value)} disabled={catalog.loading || Boolean(catalog.error) || catalog.services.length === 0}><option value="" disabled>{catalog.loading ? 'Loading services…' : 'Choose a service'}</option>{catalog.services.map(service => <option value={service.id} key={service.id}>{service.name}</option>)}</select></label>{catalog.error && <p className="form-error full" role="alert">{catalog.error}</p>}{!catalog.loading && !catalog.error && catalog.services.length === 0 && <p className="form-error full">No services are available for booking right now.</p>}</div>}
+        {step === 3 && <div className="form-grid"><label>Preferred date<input required type="date" min={minimumBookingDate} value={form.preferred_date} onChange={e => { const date = e.target.value; setAvailableSlots([]); setAvailabilityError(''); setAvailabilityLoading(Boolean(date)); setError(''); update('preferred_date', date); update('preferred_time', '') }} /></label><label>Appointment slot<select required value={form.preferred_time} onChange={e => update('preferred_time', e.target.value)} disabled={!form.preferred_date || availabilityLoading || Boolean(availabilityError) || availableSlots.length === 0}><option value="">{availabilityLoading ? 'Checking availability…' : availabilityError ? 'Availability unavailable' : !form.preferred_date ? 'Choose a date first' : availableSlots.length ? 'Choose an available time' : 'No times available for this date'}</option>{availableSlots.map(slot => <option key={slot} value={slot}>{slot}</option>)}</select></label><label>Service category<select required value={form.service_id} onChange={e => update('service_id', e.target.value)} disabled={catalog.loading || Boolean(catalog.error) || catalog.services.length === 0}><option value="" disabled>{catalog.loading ? 'Loading services…' : 'Choose a service'}</option>{catalog.services.map(service => <option value={service.id} key={service.id}>{service.name}</option>)}</select></label>{availabilityLoading && <p className="catalog-message full" role="status">Checking appointment times…</p>}{availabilityError && <p className="form-error full" role="alert">{availabilityError}</p>}{form.preferred_date && !availabilityLoading && !availabilityError && availableSlots.length === 0 && <p className="catalog-message full" role="status">No appointment times are available on this date. Please choose another date.</p>}{catalog.error && <p className="form-error full" role="alert">{catalog.error}</p>}{!catalog.loading && !catalog.error && catalog.services.length === 0 && <p className="form-error full">No services are available for booking right now.</p>}</div>}
         {error && <p className="form-error" role="alert">{error}</p>}
-        <div className="form-actions">{step > 1 && <button type="button" className="button button-outline" onClick={() => { setError(''); setStep(current => current - 1) }}>Back</button>} {step < 3 ? <button type="button" className="button" onClick={continueBooking}>Continue</button> : <DepotOrderButton label="Confirm booking" doneLabel="Booking confirmed" doneMessage="Your EVEE booking request is being submitted." disabled={catalog.loading || Boolean(catalog.error) || catalog.services.length === 0} onAction={() => (document.getElementById('evee-booking-form') as HTMLFormElement | null)?.requestSubmit()} />}</div>
+        <div className="form-actions">{step > 1 && <button type="button" className="button button-outline" onClick={() => { setError(''); setStep(current => current - 1) }}>Back</button>} {step < 3 ? <button type="button" className="button" onClick={continueBooking}>Continue</button> : <button className="button" type="submit" disabled={submitting || availabilityLoading || Boolean(availabilityError) || !form.preferred_time || !availableSlots.includes(form.preferred_time) || catalog.loading || Boolean(catalog.error) || catalog.services.length === 0}>{submitting ? 'Submitting booking…' : 'Confirm booking'}</button>}</div>
       </form>
     </>
   )
@@ -804,10 +1138,7 @@ function ProductDetailPage() {
     <PageHeading eyebrow={product.category?.name || 'EVEE PRODUCT'} title={product.name} copy={product.description || 'Verified EVEE catalog information.'} />
     <section className="product-detail">
       <div className="product-detail-gallery">
-        <div className="product-detail-art" aria-label="Generic electric scooter illustration">
-          <span className="product-art-note">ILLUSTRATION</span>
-          <div className="lineup-scooter"><span className="lineup-wheel lineup-wheel-a" /><span className="lineup-wheel lineup-wheel-b" /><span className="lineup-deck" /><span className="lineup-stem" /><span className="lineup-handle" /></div>
-        </div>
+        <ProductArtwork product={product} className="product-detail-art" />
       </div>
       <div className="product-detail-info">
         {product.sku && <span className="product-detail-sku">SKU {product.sku}</span>}
@@ -867,32 +1198,111 @@ function CompareProductsPage() {
 }
 
 function VehicleCatalogPage() {
-  const [catalog, setCatalog] = useState<{ data: ProductRecord[]; current_page: number; last_page: number } | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const [catalogState, setCatalogState] = useState<{
+    key: string
+    catalog: { data: ProductRecord[]; current_page: number; last_page: number } | null
+    error: string
+  }>({ key: '', catalog: null, error: '' })
+  const [categories, setCategories] = useState<ProductCategory[]>([])
+  const [categoryError, setCategoryError] = useState('')
+  const [query, setQuery] = useState('')
+  const [submittedQuery, setSubmittedQuery] = useState('')
+  const [categoryId, setCategoryId] = useState('')
+  const [sort, setSort] = useState('newest')
+  const [inStockOnly, setInStockOnly] = useState(false)
+  const [page, setPage] = useState(1)
+  const requestKey = JSON.stringify([categoryId, inStockOnly, page, sort, submittedQuery])
+  const loading = catalogState.key !== requestKey
+  const catalog = loading ? null : catalogState.catalog
+  const error = loading ? '' : catalogState.error
 
   useEffect(() => {
-    let active = true
-    api.get<{ data: { data: ProductRecord[]; current_page: number; last_page: number } }>('/products', {
-      params: { per_page: 12 },
-    })
-      .then(({ data }) => { if (active) setCatalog(data.data) })
-      .catch(() => { if (active) setError('Unable to load the vehicle catalog.') })
-      .finally(() => { if (active) setLoading(false) })
-    return () => { active = false }
+    const controller = new AbortController()
+    api.get<{ data: ProductCategory[] }>('/categories', { signal: controller.signal })
+      .then(({ data }) => setCategories(data.data))
+      .catch((categoryRequestError: unknown) => {
+        if (!axios.isCancel(categoryRequestError)) {
+          setCategoryError(apiErrorMessage(categoryRequestError, 'Categories are temporarily unavailable.'))
+        }
+      })
+    return () => controller.abort()
   }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.get<{ data: { data: ProductRecord[]; current_page: number; last_page: number } }>('/search', {
+      params: {
+        q: submittedQuery || undefined,
+        category_id: categoryId || undefined,
+        in_stock: inStockOnly ? '1' : undefined,
+        sort,
+        page,
+        per_page: 12,
+      },
+      signal: controller.signal,
+    })
+      .then(({ data }) => setCatalogState({ key: requestKey, catalog: data.data, error: '' }))
+      .catch((catalogRequestError: unknown) => {
+        if (!axios.isCancel(catalogRequestError)) {
+          setCatalogState({
+            key: requestKey,
+            catalog: null,
+            error: apiErrorMessage(catalogRequestError, 'Unable to load the vehicle catalog.'),
+          })
+        }
+      })
+    return () => controller.abort()
+  }, [categoryId, inStockOnly, page, requestKey, sort, submittedQuery])
+
+  const search = (event: FormEvent) => {
+    event.preventDefault()
+    setPage(1)
+    setSubmittedQuery(query.trim())
+  }
 
   return <>
     <PageHeading eyebrow="EVEE ELECTRIC MOBILITY" title="Discover the EVEE lineup" copy="Browse published vehicles and product information from the EVEE catalog." />
     <section className="catalog-section section">
-      {loading && <p className="catalog-message">Loading vehicles…</p>}
+      <div className="vehicle-catalog-toolbar">
+        <form className="catalog-search" onSubmit={search}>
+          <label htmlFor="vehicle-search">Find a vehicle or part</label>
+          <div className="catalog-search-control">
+            <Search size={17} aria-hidden="true" />
+            <input id="vehicle-search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search products by name or details" />
+            <button type="submit">Search</button>
+          </div>
+        </form>
+        <div className="catalog-filters">
+          <label>Category
+            <select value={categoryId} onChange={event => { setCategoryId(event.target.value); setPage(1) }} disabled={Boolean(categoryError)}>
+              <option value="">All categories</option>
+              {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+            </select>
+          </label>
+          <label>Sort by
+            <select value={sort} onChange={event => { setSort(event.target.value); setPage(1) }}>
+              <option value="newest">Latest</option>
+              <option value="price_asc">Price: low to high</option>
+              <option value="price_desc">Price: high to low</option>
+            </select>
+          </label>
+          <label className="catalog-stock-filter">
+            <input type="checkbox" checked={inStockOnly} onChange={event => { setInStockOnly(event.target.checked); setPage(1) }} />
+            In stock
+          </label>
+        </div>
+      </div>
+      {categoryError && <p className="catalog-filter-error" role="status">{categoryError}</p>}
+      {loading && <div className="lineup-grid vehicle-catalog-grid catalog-skeleton-grid" aria-label="Loading catalog" aria-busy="true">
+        {Array.from({ length: 4 }, (_, index) => <div className="catalog-skeleton-card" key={index}><div /><span /><strong /><small /></div>)}
+      </div>}
       {error && <p className="form-error catalog-message" role="alert">{error}</p>}
-      {!loading && !error && catalog?.data.length === 0 && <div className="empty-state catalog-empty"><Bike /><h2>No vehicles published</h2><p>Published EVEE vehicles will appear here automatically.</p></div>}
+      {!loading && !error && catalog?.data.length === 0 && <div className="empty-state catalog-empty"><Bike /><h2>No matching products</h2><p>Try changing your search or filters to see available EVEE products.</p></div>}
       {!loading && !error && catalog && catalog.data.length > 0 && <div className="lineup-grid vehicle-catalog-grid">
         {catalog.data.map((product, index) => <article className="lineup-card" key={product.id}>
           <div className="lineup-card-art">
             <span className="lineup-card-number">{String(index + 1).padStart(2, '0')}</span>
-            <div className="lineup-scooter"><span className="lineup-wheel lineup-wheel-a" /><span className="lineup-wheel lineup-wheel-b" /><span className="lineup-deck" /><span className="lineup-stem" /><span className="lineup-handle" /></div>
+            <ProductArtwork product={product} />
           </div>
           <div className="lineup-card-info">
             <span>{product.sku ? `SKU ${product.sku}` : 'EVEE VEHICLE'}</span>
@@ -902,6 +1312,11 @@ function VehicleCatalogPage() {
           </div>
         </article>)}
       </div>}
+      {!loading && !error && catalog && catalog.last_page > 1 && <nav className="catalog-pagination" aria-label="Vehicle catalog pages">
+        <button type="button" disabled={loading || page <= 1} onClick={() => setPage(current => current - 1)}>Previous</button>
+        <span>Page {catalog.current_page} of {catalog.last_page}</span>
+        <button type="button" disabled={loading || page >= catalog.last_page} onClick={() => setPage(current => current + 1)}>Next</button>
+      </nav>}
     </section>
   </>
 }
@@ -973,7 +1388,7 @@ function PartsPage() {
           <div className="product-grid">
             {catalog.data.map(product => (
               <article className="product-card" key={product.id}>
-                <div className="product-art" aria-hidden="true"><Wrench size={30} strokeWidth={1.4} /></div>
+                <ProductArtwork product={product} className="product-art" />
                 <div className="product-card-info">
                   <span className={product.stock > 0 ? 'product-availability available' : 'product-availability'}>{product.stock > 0 ? 'In stock' : 'Check availability'}</span>
                   <h2>{product.name}</h2>
@@ -1296,6 +1711,222 @@ function LoginPage() {
 }
 
 /* ============================================================
+   ADMIN SITE MEDIA MANAGER
+   ============================================================ */
+type SiteMediaForm = {
+  placement: SiteMediaPlacement
+  slot: string
+  title: string
+  subtitle: string
+  description: string
+  alt_text: string
+  cta_label: string
+  cta_url: string
+  sort_order: string
+  is_active: boolean
+}
+
+const emptySiteMediaForm: SiteMediaForm = {
+  placement: 'hero',
+  slot: '1',
+  title: '',
+  subtitle: '',
+  description: '',
+  alt_text: '',
+  cta_label: '',
+  cta_url: '',
+  sort_order: '0',
+  is_active: true,
+}
+
+function SiteMediaManager() {
+  const [media, setMedia] = useState<SiteMedia[]>([])
+  const [loading, setLoading] = useState(true)
+  const [listError, setListError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [form, setForm] = useState<SiteMediaForm>(emptySiteMediaForm)
+  const [file, setFile] = useState<File | null>(null)
+  const [editingId, setEditingId] = useState<number | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [deletingId, setDeletingId] = useState<number | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [fileInputKey, setFileInputKey] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    const token = localStorage.getItem('evee_token')
+    api.get<{ data: SiteMedia[] }>('/admin/site-media', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+      .then(({ data }) => { if (active) setMedia(data.data) })
+      .catch((error: unknown) => {
+        if (active) setListError(apiErrorMessage(error, 'Unable to load website media.'))
+      })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [reloadKey])
+
+  const resetForm = () => {
+    setForm(emptySiteMediaForm)
+    setFile(null)
+    setEditingId(null)
+    setFileInputKey(key => key + 1)
+  }
+
+  const editMedia = (item: SiteMedia) => {
+    setActionError('')
+    setNotice('')
+    setEditingId(item.id)
+    setFile(null)
+    setFileInputKey(key => key + 1)
+    setForm({
+      placement: item.placement,
+      slot: item.slot?.toString() ?? '',
+      title: item.title,
+      subtitle: item.subtitle || '',
+      description: item.description || '',
+      alt_text: item.alt_text || '',
+      cta_label: item.cta_label || '',
+      cta_url: item.cta_url || '',
+      sort_order: item.sort_order.toString(),
+      is_active: item.is_active ?? true,
+    })
+  }
+
+  const saveMedia = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setActionError('')
+    setNotice('')
+    if (!editingId && !file) {
+      setActionError('Choose an image or video file before adding media.')
+      return
+    }
+
+    const payload = new FormData()
+    Object.entries(form).forEach(([key, value]) => payload.append(key, key === 'is_active' ? (value ? '1' : '0') : String(value)))
+    if (file) payload.append('file', file)
+    const token = localStorage.getItem('evee_token')
+    const config = { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+
+    setSaving(true)
+    try {
+      if (editingId) {
+        await api.post(`/admin/site-media/${editingId}`, payload, config)
+      } else {
+        await api.post('/admin/site-media', payload, config)
+      }
+      setNotice(editingId ? 'Website media updated.' : 'Media uploaded and saved.')
+      resetForm()
+      setReloadKey(key => key + 1)
+    } catch (error: unknown) {
+      setActionError(apiErrorMessage(error, 'Unable to save website media.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const deleteMedia = async (item: SiteMedia) => {
+    if (!window.confirm(`Delete "${item.title}" and its uploaded file?`)) return
+    setActionError('')
+    setNotice('')
+    setDeletingId(item.id)
+    const token = localStorage.getItem('evee_token')
+    try {
+      await api.delete(`/admin/site-media/${item.id}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      })
+      setMedia(items => items.filter(existing => existing.id !== item.id))
+      if (editingId === item.id) resetForm()
+      setNotice('Media item deleted.')
+    } catch (error: unknown) {
+      setActionError(apiErrorMessage(error, 'Unable to delete this media item.'))
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
+  return (
+    <div className="site-media-manager">
+      <div className="site-media-manager-intro">
+        <div><h3>Website media library</h3><p>Upload and organize the homepage slideshow, cards, banners and gallery. Only active items appear publicly.</p></div>
+        <span>IMAGES · VIDEO · UP TO 50 MB</span>
+      </div>
+      {actionError && <p className="glass-alert" role="alert">{actionError}</p>}
+      {notice && <p className="site-media-notice" role="status">{notice}</p>}
+
+      <div className="site-media-admin-layout">
+        <form className="site-media-form" onSubmit={saveMedia}>
+          <div className="site-media-form-heading"><h4>{editingId ? 'Edit media item' : 'Add website media'}</h4>{editingId && <button type="button" className="site-media-cancel" onClick={resetForm}>Cancel edit</button>}</div>
+          <label>Placement
+            <select value={form.placement} onChange={event => {
+              const placement = event.target.value as SiteMediaPlacement
+              setForm(value => ({ ...value, placement, slot: placement === 'hero' ? value.slot || '1' : '' }))
+            }}>
+              <option value="hero">Hero slideshow</option>
+              <option value="card">Homepage card</option>
+              <option value="banner">Wide banner</option>
+              <option value="gallery">Gallery</option>
+            </select>
+          </label>
+          {form.placement === 'hero' && (
+            <label>Hero slide position
+              <select value={form.slot} onChange={event => setForm(value => ({ ...value, slot: event.target.value }))} required>
+                <option value="">Choose a slot</option>
+                {[1, 2, 3, 4].map(slot => {
+                  const occupied = media.some(item => item.placement === 'hero' && item.slot === slot && item.id !== editingId)
+                  return <option key={slot} value={slot} disabled={occupied}>{slot}{occupied ? ' · already used' : ' · available'}</option>
+                })}
+              </select>
+            </label>
+          )}
+          <label>Title<input value={form.title} onChange={event => setForm(value => ({ ...value, title: event.target.value }))} maxLength={255} required /></label>
+          <label>Subtitle<input value={form.subtitle} onChange={event => setForm(value => ({ ...value, subtitle: event.target.value }))} maxLength={255} /></label>
+          <label>Description<textarea value={form.description} onChange={event => setForm(value => ({ ...value, description: event.target.value }))} maxLength={3000} rows={3} /></label>
+          <label>Image description (alt text)<input value={form.alt_text} onChange={event => setForm(value => ({ ...value, alt_text: event.target.value }))} maxLength={500} /></label>
+          <div className="site-media-form-row">
+            <label>Button label<input value={form.cta_label} onChange={event => setForm(value => ({ ...value, cta_label: event.target.value }))} maxLength={100} /></label>
+            <label>Button link<input value={form.cta_url} onChange={event => setForm(value => ({ ...value, cta_url: event.target.value }))} placeholder="/vehicles or https://…" maxLength={1000} /></label>
+          </div>
+          <div className="site-media-form-row">
+            <label>Display order<input type="number" min="0" max="100000" value={form.sort_order} onChange={event => setForm(value => ({ ...value, sort_order: event.target.value }))} /></label>
+            <label className="site-media-active-toggle"><input type="checkbox" checked={form.is_active} onChange={event => setForm(value => ({ ...value, is_active: event.target.checked }))} /> Show on website</label>
+          </div>
+          <label>Upload image or video
+            <input key={fileInputKey} type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime" required={!editingId} onChange={event => setFile(event.target.files?.[0] ?? null)} />
+            <small>JPG, PNG, WebP, GIF, MP4, WebM or MOV. Choose a new file to replace the current one.</small>
+          </label>
+          <button className="glass-export site-media-submit" type="submit" disabled={saving}>{saving ? 'Saving media…' : editingId ? 'Save changes' : 'Upload media'}</button>
+        </form>
+
+        <section className="site-media-admin-library" aria-label="Uploaded website media">
+          <div className="site-media-library-heading"><h4>Uploaded media</h4><span>{media.length} items</span></div>
+          {loading && <p className="glass-empty" role="status">Loading media library…</p>}
+          {listError && <p className="glass-alert" role="alert">{listError}</p>}
+          {!loading && !listError && media.length === 0 && <p className="glass-empty">No media uploaded yet. Add the first homepage image or video.</p>}
+          <div className="site-media-library-grid">
+            {media.map(item => (
+              <article className="site-media-admin-card" key={item.id}>
+                <div className="site-media-admin-preview"><SiteMediaElement media={item} /></div>
+                <div className="site-media-admin-card-body">
+                  <div className="site-media-card-meta"><span>{item.placement}{item.placement === 'hero' ? ` · slide ${item.slot}` : ''}</span><b className={item.is_active ? 'published' : ''}>{item.is_active ? 'LIVE' : 'DRAFT'}</b></div>
+                  <h5>{item.title}</h5>
+                  {item.description && <p>{item.description}</p>}
+                  <div className="site-media-card-actions">
+                    <button type="button" onClick={() => editMedia(item)}>Edit</button>
+                    <button type="button" className="delete" onClick={() => void deleteMedia(item)} disabled={deletingId === item.id}>{deletingId === item.id ? 'Deleting…' : 'Delete'}</button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
    DASHBOARD PAGE
    ============================================================ */
 function DashboardPage() {
@@ -1369,6 +2000,7 @@ function DashboardPage() {
     { label: 'Customers', icon: Users },
     { label: 'Inventory', icon: Package },
     { label: 'Technicians', icon: ClipboardCheck },
+    { label: 'Website media', icon: Package },
   ]
   const metricCards = [
     { label: 'Total sales', value: stats ? `PKR ${Number(stats.total_sales).toLocaleString('en-PK')}` : '—', icon: CircleDollarSign, trend: 'All confirmed sales', tone: 'featured' },
@@ -1444,7 +2076,7 @@ function DashboardPage() {
         </nav>
       </aside>
 
-      <section className="glass-workspace">
+      <section className={`glass-workspace${activeView === 'Website media' ? ' media-workspace' : ''}`}>
         <header className="glass-topbar">
           <div>
             <span className="glass-kicker">EVEE WORKSPACE</span>
@@ -1476,7 +2108,7 @@ function DashboardPage() {
               else if (activeView === 'Invoices') void exportERP('invoices', exportFormat)
               else exportBookings()
             }}
-            disabled={activeView === 'Overview' || activeView === 'Bookings' ? filteredBookings.length === 0 : false}
+            disabled={activeView === 'Website media' || ((activeView === 'Overview' || activeView === 'Bookings') && filteredBookings.length === 0)}
           >
             <Download size={15} /> Export report
           </button>
@@ -1528,7 +2160,9 @@ function DashboardPage() {
             </select>}
           </div>
           {loading ? <div className="glass-empty" role="status">Loading dashboard…</div> : activeView !== 'Overview' && activeView !== 'Bookings' ? (
-            activeView === 'Sales' ? (
+            activeView === 'Website media' ? (
+              <SiteMediaManager />
+            ) : activeView === 'Sales' ? (
               sales.length ? <div className="glass-records">{sales.map(sale => (
                 <div className="glass-record" key={sale.id}><span className="record-icon"><CircleDollarSign size={15} /></span><strong>{sale.reference}</strong><span>{sale.customer_name}</span><strong>PKR {Number(sale.total).toLocaleString('en-PK')}</strong><span className={`status status-${sale.payment_status.replaceAll('_', '-')}`}>{sale.payment_status.replaceAll('_', ' ')}</span></div>
               ))}</div> : <div className="glass-empty"><CircleDollarSign size={24} /><strong>No sales recorded</strong><span>New sales will appear here after they are saved.</span></div>
@@ -1599,12 +2233,43 @@ function App() {
   return <BrowserRouter><AppShell /></BrowserRouter>
 }
 
+function NotFoundPage() {
+  return (
+    <main className="not-found-page" aria-labelledby="not-found-title">
+      <div className="not-found-content">
+        <span className="eyebrow">ERROR / 404</span>
+        <h1 id="not-found-title">Looks like this ride took a wrong turn.</h1>
+        <p>That page isn't here. Head back to EVEE and find the service or product you need.</p>
+        <Link className="not-found-home-link" to="/">Back to homepage <ArrowRight size={16} /></Link>
+      </div>
+    </main>
+  )
+}
+
 function AppShell() {
   const location = useLocation()
   const isDashboard = location.pathname === '/dashboard'
+
+  useEffect(() => {
+    if (!location.hash) {
+      window.scrollTo({ top: 0, behavior: 'auto' })
+      return
+    }
+
+    const targetId = decodeURIComponent(location.hash.slice(1))
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById(targetId)?.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      })
+    })
+
+    return () => window.cancelAnimationFrame(frame)
+  }, [location.hash, location.pathname])
+
   return (
     <div className={isDashboard ? 'site-shell dashboard-shell' : location.pathname === '/' ? 'site-shell home-shell' : 'site-shell'}>
       {!isDashboard && <Header />}
+      {!isDashboard && <EveeSideNav />}
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/services" element={<ServicesPage />} />
@@ -1622,8 +2287,47 @@ function AppShell() {
         <Route path="/contact" element={<ContactPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
-      {!isDashboard && <footer><div className="brand footer-brand"><span className="brand-mark">E</span><span><strong>EVEE</strong><small>SERVICE CENTER</small></span></div><p>Ride Smart | Ride Evee · Scooters & Bikes</p><p>© {copyrightYear} Evee Service Center</p></footer>}
+      {!isDashboard && (
+        <footer className="site-footer">
+          <div className="footer-main">
+            <div className="footer-brand-block">
+              <Link className="brand footer-brand" to="/" aria-label="EVEE home">
+                <span className="brand-mark">E</span>
+                <span><strong>EVEE</strong><small>SERVICE CENTER</small></span>
+              </Link>
+              <p>Electric mobility and workshop care, connected through one EVEE experience.</p>
+            </div>
+            <div className="footer-link-group">
+              <h2>Explore</h2>
+              <Link to="/vehicles">Products</Link>
+              <Link to="/compare">Compare models</Link>
+              <Link to="/parts">Parts</Link>
+              <Link to="/#savings">Cost calculator</Link>
+            </div>
+            <div className="footer-link-group">
+              <h2>Support</h2>
+              <Link to="/services">Services</Link>
+              <Link to="/booking">Book a service</Link>
+              <Link to="/track">Track a service</Link>
+              <Link to="/contact">About & contact</Link>
+              <Link to="/account">Customer account</Link>
+              <Link to="/cart">Shopping cart</Link>
+            </div>
+            <div className="footer-contact">
+              <h2>EVEE Service Center</h2>
+              <p>Shop No. 1, Plot R-767, Block 14, Water Pump, Main Auto Parts Market, F.B. Area, Karachi, Pakistan.</p>
+              <a href="tel:+923194209660">0319-4209660</a>
+              <a href="https://maps.google.com/?q=Water+Pump+Main+Auto+Parts+Market+Karachi" target="_blank" rel="noreferrer">Get directions</a>
+            </div>
+          </div>
+          <div className="footer-bottom">
+            <span>© {copyrightYear} EVEE Service Center</span>
+            <span>Ride smart. Ride EVEE.</span>
+          </div>
+        </footer>
+      )}
     </div>
   )
 }

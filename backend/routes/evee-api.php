@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 Route::prefix('v1')->group(function () {
@@ -24,6 +25,35 @@ Route::prefix('v1')->group(function () {
             return $section;
         }),
     ]));
+    Route::get('/cms/media', function (Request $request) {
+        $filters = $request->validate([
+            'placement' => ['nullable', Rule::in(['hero', 'card', 'banner', 'gallery'])],
+        ]);
+        $media = DB::table('site_media')
+            ->where('is_active', true)
+            ->when($filters['placement'] ?? null, fn ($query, $placement) => $query->where('placement', $placement))
+            ->orderBy('placement')
+            ->orderBy('slot')
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get()
+            ->map(fn ($item) => [
+                'id' => $item->id,
+                'placement' => $item->placement,
+                'slot' => $item->slot,
+                'media_type' => $item->media_type,
+                'media_url' => Storage::disk(config('filesystems.site_media', 'public'))->url($item->file_path),
+                'title' => $item->title,
+                'subtitle' => $item->subtitle,
+                'description' => $item->description,
+                'alt_text' => $item->alt_text,
+                'cta_label' => $item->cta_label,
+                'cta_url' => $item->cta_url,
+                'sort_order' => $item->sort_order,
+            ]);
+
+        return response()->json(['data' => $media]);
+    });
     Route::get('/products/{id}', function (int $id) {
         $product = DB::table('products')->where('id', $id)->where('active', true)->first();
         abort_unless($product, 404);
@@ -1439,6 +1469,158 @@ Route::prefix('v1')->group(function () {
             ];
             DB::table('cms_sections')->updateOrInsert(['key' => $data['key']], $values + ['created_at' => now()]);
             return response()->json(['data' => DB::table('cms_sections')->where('key', $data['key'])->first()]);
+        });
+
+        Route::get('/admin/site-media', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $media = DB::table('site_media')
+                ->orderBy('placement')
+                ->orderBy('slot')
+                ->orderBy('sort_order')
+                ->orderBy('id')
+                ->get()
+                ->map(fn ($item) => [
+                    'id' => $item->id,
+                    'placement' => $item->placement,
+                    'slot' => $item->slot,
+                    'media_type' => $item->media_type,
+                    'media_url' => Storage::disk(config('filesystems.site_media', 'public'))->url($item->file_path),
+                    'title' => $item->title,
+                    'subtitle' => $item->subtitle,
+                    'description' => $item->description,
+                    'alt_text' => $item->alt_text,
+                    'cta_label' => $item->cta_label,
+                    'cta_url' => $item->cta_url,
+                    'sort_order' => $item->sort_order,
+                    'is_active' => (bool) $item->is_active,
+                    'created_at' => $item->created_at,
+                    'updated_at' => $item->updated_at,
+                ]);
+
+            return response()->json(['data' => $media]);
+        });
+
+        Route::post('/admin/site-media', function (Request $request) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $data = $request->validate([
+                'placement' => ['required', Rule::in(['hero', 'card', 'banner', 'gallery'])],
+                'slot' => ['nullable', 'integer', 'min:1', 'max:4'],
+                'title' => ['required', 'string', 'max:255'],
+                'subtitle' => ['nullable', 'string', 'max:255'],
+                'description' => ['nullable', 'string', 'max:3000'],
+                'alt_text' => ['nullable', 'string', 'max:500'],
+                'cta_label' => ['nullable', 'string', 'max:100'],
+                'cta_url' => ['nullable', 'string', 'max:1000'],
+                'sort_order' => ['nullable', 'integer', 'min:0', 'max:100000'],
+                'is_active' => ['required', 'boolean'],
+                'file' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,gif,mp4,webm,mov', 'max:51200'],
+            ]);
+
+            if ($data['placement'] === 'hero' && empty($data['slot'])) {
+                throw ValidationException::withMessages(['slot' => 'Choose a hero slide position from 1 to 4.']);
+            }
+            if ($data['placement'] === 'hero' && DB::table('site_media')->where('placement', 'hero')->where('slot', $data['slot'])->exists()) {
+                throw ValidationException::withMessages(['slot' => 'That hero slide position is already in use.']);
+            }
+
+            $file = $request->file('file');
+            $disk = config('filesystems.site_media', 'public');
+            $path = $file->storePublicly('site-media', $disk);
+            abort_if(! $path, 500, 'The media file could not be stored.');
+            $now = now();
+            $id = DB::table('site_media')->insertGetId([
+                'placement' => $data['placement'],
+                'slot' => $data['placement'] === 'hero' ? $data['slot'] : null,
+                'media_type' => str_starts_with((string) $file->getMimeType(), 'video/') ? 'video' : 'image',
+                'file_path' => $path,
+                'title' => $data['title'],
+                'subtitle' => $data['subtitle'] ?? null,
+                'description' => $data['description'] ?? null,
+                'alt_text' => $data['alt_text'] ?? null,
+                'cta_label' => $data['cta_label'] ?? null,
+                'cta_url' => $data['cta_url'] ?? null,
+                'sort_order' => $data['sort_order'] ?? 0,
+                'is_active' => $data['is_active'],
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            $created = DB::table('site_media')->where('id', $id)->first();
+            $created->media_url = Storage::disk($disk)->url($path);
+            $created->is_active = (bool) $created->is_active;
+
+            return response()->json(['data' => $created], 201);
+        });
+
+        Route::post('/admin/site-media/{id}', function (Request $request, int $id) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $existing = DB::table('site_media')->where('id', $id)->first();
+            abort_unless($existing, 404);
+            $data = $request->validate([
+                'placement' => ['required', Rule::in(['hero', 'card', 'banner', 'gallery'])],
+                'slot' => ['nullable', 'integer', 'min:1', 'max:4'],
+                'title' => ['required', 'string', 'max:255'],
+                'subtitle' => ['nullable', 'string', 'max:255'],
+                'description' => ['nullable', 'string', 'max:3000'],
+                'alt_text' => ['nullable', 'string', 'max:500'],
+                'cta_label' => ['nullable', 'string', 'max:100'],
+                'cta_url' => ['nullable', 'string', 'max:1000'],
+                'sort_order' => ['nullable', 'integer', 'min:0', 'max:100000'],
+                'is_active' => ['required', 'boolean'],
+                'file' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,gif,mp4,webm,mov', 'max:51200'],
+            ]);
+
+            if ($data['placement'] === 'hero' && empty($data['slot'])) {
+                throw ValidationException::withMessages(['slot' => 'Choose a hero slide position from 1 to 4.']);
+            }
+            if ($data['placement'] === 'hero' && DB::table('site_media')
+                ->where('placement', 'hero')
+                ->where('slot', $data['slot'])
+                ->where('id', '!=', $id)
+                ->exists()) {
+                throw ValidationException::withMessages(['slot' => 'That hero slide position is already in use.']);
+            }
+
+            $file = $request->file('file');
+            $disk = config('filesystems.site_media', 'public');
+            $path = $file ? $file->storePublicly('site-media', $disk) : $existing->file_path;
+            abort_if(! $path, 500, 'The media file could not be stored.');
+            DB::table('site_media')->where('id', $id)->update([
+                'placement' => $data['placement'],
+                'slot' => $data['placement'] === 'hero' ? $data['slot'] : null,
+                'media_type' => $file
+                    ? (str_starts_with((string) $file->getMimeType(), 'video/') ? 'video' : 'image')
+                    : $existing->media_type,
+                'file_path' => $path,
+                'title' => $data['title'],
+                'subtitle' => $data['subtitle'] ?? null,
+                'description' => $data['description'] ?? null,
+                'alt_text' => $data['alt_text'] ?? null,
+                'cta_label' => $data['cta_label'] ?? null,
+                'cta_url' => $data['cta_url'] ?? null,
+                'sort_order' => $data['sort_order'] ?? 0,
+                'is_active' => $data['is_active'],
+                'updated_at' => now(),
+            ]);
+            if ($file && $existing->file_path !== $path) {
+                Storage::disk($disk)->delete($existing->file_path);
+            }
+
+            $updated = DB::table('site_media')->where('id', $id)->first();
+            $updated->media_url = Storage::disk($disk)->url($updated->file_path);
+            $updated->is_active = (bool) $updated->is_active;
+
+            return response()->json(['data' => $updated]);
+        });
+
+        Route::delete('/admin/site-media/{id}', function (Request $request, int $id) {
+            abort_unless(DB::table('roles')->where('id', $request->user()->role_id)->value('name') === 'admin', 403);
+            $media = DB::table('site_media')->where('id', $id)->first();
+            abort_unless($media, 404);
+            DB::table('site_media')->where('id', $id)->delete();
+            Storage::disk(config('filesystems.site_media', 'public'))->delete($media->file_path);
+
+            return response()->json(['message' => 'Media item deleted.']);
         });
 
         Route::get('/admin/customers', function (Request $request) {

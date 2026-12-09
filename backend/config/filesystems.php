@@ -14,6 +14,7 @@ return [
     */
 
     'default' => env('FILESYSTEM_DISK', 'local'),
+    'site_media' => env('SITE_MEDIA_DISK', 'public'),
 
     /*
     |--------------------------------------------------------------------------

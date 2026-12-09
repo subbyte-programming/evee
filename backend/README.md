@@ -19,6 +19,12 @@ Laravel is a web application framework with expressive, elegant syntax. We belie
 - [Robust background job processing](https://laravel.com/docs/queues).
 - [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
 
+## Homepage media management
+
+Admins can manage homepage slides, cards, wide banners and gallery items from **Dashboard → Website media**. The media API publishes only active items; hero slides use four unique numbered slots. Uploads accept JPG, PNG, WebP, GIF, MP4, WebM and MOV files up to 50 MB.
+
+Run the database migrations and `php artisan storage:link` when using the default `public` media disk. Set `SITE_MEDIA_DISK` to `s3` (and configure the existing AWS disk) or another persistent public disk when local storage is ephemeral. Public media is served from `/api/v1/cms/media`.
+
 Laravel is accessible, powerful, and provides tools required for large, robust applications.
 
 ## Learning Laravel
