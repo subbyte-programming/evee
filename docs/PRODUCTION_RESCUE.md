@@ -29,12 +29,15 @@
 | Local production preview: `/vehicles` | PASS for rendering/error handling | Page rendered with an explicit missing-production-API configuration alert and retry controls; no blank screen. |
 | Local dashboard Website Media | PASS for rendering/error handling | Media manager and retry control rendered without a fatal browser error; API data remained unavailable because the preview intentionally had no verified production API URL. |
 | Local mobile homepage layout | PASS for checked viewport | At 375px viewport width, body width was 365px; no horizontal overflow, fatal browser error, or API request was observed. |
-| Live Railway health/API | PASS | `https://evee-production.up.railway.app/api/v1/health`, `/products?per_page=6`, `/categories`, and `/cms/media` returned HTTP 200. The Vercel origin was allowed by CORS. Catalog and media collections are currently empty. |
-| Live Vercel `/vehicles` | FAIL | The deployed bundle still throws `Cannot read properties of undefined (reading 'map')`; it is not the local repaired build. |
+| Live Railway deployment | PASS | Railway shows the `Fix production API stability` deployment as Active / Deployment successful after commit `a621514`. |
+| Live Railway health/API | PASS | Health, products, categories, and CMS media returned HTTP 200. Browser requests from Vercel use the Railway HTTPS domain and receive the correct Vercel CORS origin. Catalog and media collections are currently empty. |
+| Live Vercel `/vehicles` | PASS | The deployed page renders the explicit “No matching products” empty state. Browser requests to Railway returned HTTP 200 and no JavaScript page error occurred. |
+| Live Vercel homepage | PASS | Homepage rendered with no JavaScript page error; product and CMS media requests to Railway returned HTTP 200. |
 | Live Vercel admin Website Media | BLOCKED | The admin page and media form render, but the live session is unauthenticated and the protected API returns 401. No production credentials or media changes were attempted. |
-| Vercel production API configuration | CONFIGURED, REDEPLOY REQUIRED | Added `VITE_API_BASE_URL=https://evee-production.up.railway.app/api/v1` to the Production environment. Vercel confirmed a new deployment is needed for it to take effect. |
+| Vercel production API configuration | PASS | `VITE_API_BASE_URL=https://evee-production.up.railway.app/api/v1` is saved for Production and confirmed effective by live browser requests. |
+| Mobile layout | PASS | At a 375px viewport, the `/vehicles` document width was 365px with no horizontal overflow. |
 
-The local API/frontend changes are not yet part of the currently deployed Vercel bundle. The Vercel production variable is saved, but no redeploy has been triggered. Production is therefore not fully repaired until the verified source is deployed and the live pages are retested.
+The verified API/frontend changes are deployed to production at `a621514`; the previously blank/crashing public catalog now renders an empty state because the production catalog has no products. The authenticated admin workflow and persistent media storage remain unverified.
 
 ## Deployment checklist
 
@@ -43,6 +46,6 @@ The local API/frontend changes are not yet part of the currently deployed Vercel
 3. Configure persistent media storage in Railway if Website Media uploads must survive restarts or redeployments.
 4. Confirm Vercel's Production `VITE_API_BASE_URL` remains `https://evee-production.up.railway.app/api/v1`.
 5. Confirm the backend's allowed CORS origins include `https://evee-taupe.vercel.app`.
-6. Publish and deploy the verified frontend source so the build receives the saved environment variable. Confirm the deployment uses the intended commit.
-7. Retest the home page, `/vehicles`, and dashboard Website Media in a browser. Verify requests go to the Railway HTTPS domain and check browser console/network errors. Test media writes only in a non-production environment until authorized.
-8. Recheck backend health, authentication, and one representative catalog/booking API response. Do not run destructive migrations against production; back up and review any required migration first.
+6. Confirm the successful Vercel/Railway deployments continue to use commit `a621514` or a later verified commit.
+7. Authenticate with the owner's approved admin account before testing protected admin operations. Test media writes only in a non-production environment until authorized.
+8. Recheck backend health and one representative catalog/booking API response. Do not run destructive migrations against production; back up and review any required migration first.

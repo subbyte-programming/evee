@@ -6,6 +6,8 @@
 
 **Production API:** `https://evee-production.up.railway.app`
 
+**Deployed commit:** `a621514bf7af4ee97e4b59bbfb0bacafe08a7740` (`main`)
+
 ## Status summary
 
 | Area | Status | Evidence |
@@ -16,13 +18,15 @@
 | Frontend dependencies | PASS | `npm audit`: 0 vulnerabilities. |
 | Backend tests | PASS | `php artisan test`: 24 tests, 126 assertions passed. |
 | Backend Composer audit | PASS | `composer audit` reports no advisories after compatible patch updates to Laravel, Carbon, Symfony, and related locked dependencies. |
-| Railway health/API reachability | PASS | Health, products, categories, and CMS media endpoints returned HTTP 200 over HTTPS. |
+| Railway deployment | PASS | Railway shows the pushed `Fix production API stability` deployment as Active / Deployment successful. |
+| Railway health/API reachability | PASS | Health, products, categories, and CMS media endpoints returned HTTP 200 over HTTPS after deployment. |
 | Railway CORS for Vercel | PASS | API responses include `Access-Control-Allow-Origin: https://evee-taupe.vercel.app`. |
 | Production catalog/media data | EMPTY | Product, category, service, and CMS media collection responses were empty. No data was seeded or altered. |
 | Vercel production API setting | CONFIGURED | `VITE_API_BASE_URL` is saved for Production as `https://evee-production.up.railway.app/api/v1`. Vercel says a new deployment is needed. |
-| Live Vercel `/vehicles` | FAIL | The currently deployed bundle still throws `Cannot read properties of undefined (reading 'map')`. |
+| Live Vercel homepage and `/vehicles` | PASS | Both render without JavaScript page errors. `/vehicles` shows “No matching products” because the production catalog is empty. |
 | Live admin Website Media | BLOCKED | The page/form renders, but requires sign-in; protected request returned HTTP 401. No login, upload, update, or delete was attempted. |
-| Production deployment of local frontend fix | NOT DEPLOYED | Current live Vercel bundle does not include the local frontend/API hardening. Do not mark production fixed until deployment and live retest pass. |
+| Production deployment of frontend fix | PASS | Vercel reports the `main` deployment for commit `a621514` as Ready. Browser requests use the Railway API base and returned HTTP 200. |
+| Mobile `/vehicles` layout | PASS | At a 375px browser viewport, document width was 365px; no horizontal overflow. |
 
 ## Railway migration repair already performed
 
@@ -66,14 +70,11 @@ This confirms the backend is reachable, not that the frontend is already using t
 
 The production dashboard is available at [https://evee-taupe.vercel.app/dashboard](https://evee-taupe.vercel.app/dashboard). Its navigation includes Overview, Bookings, Sales, Purchases, Expenses, Invoices, Payments, Reports, Customers, Inventory, Technicians, and Website media. The live browser session was not authenticated; it displayed “Please sign in to open the dashboard.” The Website Media editor rendered, but its protected media request returned 401. No credentials were used and no write action was attempted.
 
-## Required remaining deployment steps
+## Remaining production follow-up
 
-1. Finish and verify the Composer security update: rerun `composer audit`, `composer validate --no-check-publish`, and `php artisan test`.
-2. Review and publish the verified local changes to the deployment branch, including the frontend API handling and dependency lock updates.
-3. Let Railway and Vercel deploy the intended commit. Vercel must build with the saved Production `VITE_API_BASE_URL` value above.
-4. Verify the resulting deployment commit and deployment logs.
-5. Retest the live homepage, `/vehicles`, and admin Website Media; confirm API requests use the Railway HTTPS domain and that CORS and response shapes are correct.
-6. Authenticate with the owner’s approved admin account before testing protected admin operations. Test uploads/updates only with approved test media and authorization.
-7. Populate catalog, categories, services, and homepage media only through the approved product/admin workflow.
+1. Authenticate with the owner's approved admin account before testing protected admin operations.
+2. Verify Railway persistent media storage before relying on uploaded content across restarts or redeployments.
+3. Populate catalog, categories, services, and homepage media only through the approved product/admin workflow; current public collections are empty.
+4. Continue monitoring deployment health and recheck the backend after later migrations or releases.
 
-Until these steps are complete, the backend is reachable but the production frontend is not verified as repaired.
+The reported render/API-configuration failure is fixed in the deployed build. Business data population and authenticated admin/media write testing were not performed.
