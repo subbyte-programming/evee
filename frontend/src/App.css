@@ -1439,6 +1439,12 @@ body, .site-shell, .home-shell { background: #070707; color: #fff; }
 .cms-home-gallery-item h3 { margin: 6px 0 0; font-size: 15px; }
 
 .site-media-manager { display: grid; gap: 14px; }
+.api-config-alert { margin: 18px auto; max-width: 1200px; padding: 12px 16px; border: 1px solid #d8a19b; border-radius: 12px; background: #fff1ef; color: #8d2922; font-size: 13px; line-height: 1.5; }
+.inline-retry { margin-left: 10px; padding: 4px 8px; border: 1px solid currentColor; border-radius: 7px; background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+.app-error-boundary { display: grid; place-content: center; min-height: 70vh; padding: 32px; text-align: center; color: var(--evee-ink); }
+.app-error-boundary h1 { margin: 12px 0; font-size: clamp(24px, 4vw, 40px); }
+.app-error-boundary p { max-width: 540px; margin: 0 auto 20px; color: var(--evee-ink-soft); }
+.app-error-boundary .button { justify-self: center; }
 .site-media-manager-intro { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 4px 2px 8px; }
 .site-media-manager-intro h3 { margin: 0; color: var(--gd-ink); font-size: 16px; }
 .site-media-manager-intro p { margin: 6px 0 0; color: var(--gd-muted); font-size: 11px; line-height: 1.6; }

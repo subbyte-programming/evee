@@ -11,14 +11,18 @@ import {
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import axios from 'axios'
+import type { AxiosProgressEvent } from 'axios'
 import DepotOrderButton from './components/ui/depot-order-button'
 import EveeSideNav from './components/ui/evee-side-nav'
-
-const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL
-    || import.meta.env.VITE_API_URL
-    || (import.meta.env.DEV ? 'http://127.0.0.1:8000/api/v1' : undefined),
-})
+import api, {
+  ApiConfigurationError,
+  ApiResponseError,
+  apiConfigurationError,
+  parseApiArray,
+  parseApiArrayField,
+  parseApiPage,
+  parseApiRecord,
+} from './lib/api'
 const copyrightYear = new Date().getFullYear()
 
 /* ============================================================
@@ -64,6 +68,11 @@ type ProductRecord = {
   stock: number
   image?: string | null
   sku?: string | null
+}
+
+type ProductDetailRecord = ProductRecord & {
+  category?: ProductCategory | null
+  specifications?: unknown
 }
 
 type SiteMediaPlacement = 'hero' | 'card' | 'banner' | 'gallery'
@@ -126,9 +135,12 @@ type DashboardStats = {
   completed_services: number
 }
 
-type PaginatedRecords<T> = {
-  data: T[]
-  total: number
+type SalesReport = {
+  gross_sales: number
+  discounts: number
+  taxes: number
+  payments_received: number
+  outstanding: number
 }
 
 type CustomerRecord = {
@@ -183,6 +195,7 @@ function mediaCtaTarget(url: string | null) {
 }
 
 function apiErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof ApiConfigurationError || error instanceof ApiResponseError) return error.message
   if (!axios.isAxiosError(error)) return fallback
   const response = error.response?.data as { message?: unknown; errors?: Record<string, unknown> } | undefined
   if (typeof response?.message === 'string') return response.message
@@ -257,21 +270,96 @@ type InvoiceRecord = {
   created_at: string
 }
 
+type CustomerProfile = {
+  user: {
+    name: string
+    email: string
+    phone: string | null
+  }
+}
+
+type CustomerOrderRecord = {
+  id: number
+  reference: string
+  total: number | string
+  status: string
+  payment_status: string
+}
+
+type NotificationRecord = {
+  id: number
+  type: string
+  message: string
+}
+
+type TechnicianJobRecord = {
+  id: number
+  reference: string
+  scooter_model: string
+  preferred_date: string
+  preferred_time: string
+  status: string
+}
+
+type CartItemRecord = {
+  id: number
+  name: string
+  sku: string | null
+  stock: number
+  active: boolean
+  quantity: number
+  current_price: number | string
+}
+
+type CartRecord = {
+  session_id?: string
+  items: CartItemRecord[]
+  subtotal: number | string
+}
+
+type TrackedBooking = {
+  reference: string
+  status: string
+  scooter_model: string
+  preferred_date: string
+  preferred_time: string
+}
+
+type TrackedOrder = {
+  reference: string
+  status: string
+  payment_status: string
+  timeline?: Array<{ id: number; status: string; created_at: string }>
+}
+
+type CheckoutResult = {
+  reference: string
+  status: string
+  payment_status: string
+}
+
 function useServiceCatalog() {
   const [services, setServices] = useState<ServiceRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [retryKey, setRetryKey] = useState(0)
 
   useEffect(() => {
     let active = true
-    api.get<{ data: ServiceRecord[] }>('/services')
-      .then(({ data }) => { if (active) setServices(data.data) })
-      .catch(() => { if (active) setError('Unable to load services. Please try again shortly.') })
+    api.get<unknown>('/services')
+      .then(({ data }) => { if (active) setServices(parseApiArray<ServiceRecord>(data, '/services')) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load services. Please try again shortly.')) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [])
+  }, [retryKey])
 
-  return { services, loading, error }
+  const retry = () => {
+    setError('')
+    setLoading(true)
+    setRetryKey(key => key + 1)
+  }
+
+  return { services, loading, error, retry }
 }
 
 /* ============================================================
@@ -740,26 +828,31 @@ function Home() {
   const [lineupError, setLineupError] = useState('')
   const [siteMedia, setSiteMedia] = useState<SiteMedia[]>([])
   const [siteMediaError, setSiteMediaError] = useState('')
+  const [lineupRetryKey, setLineupRetryKey] = useState(0)
+  const [mediaRetryKey, setMediaRetryKey] = useState(0)
 
   useEffect(() => {
     let active = true
-    api.get<{ data: { data: ProductRecord[] } }>('/products', { params: { per_page: 6 } })
-      .then(({ data }) => { if (active) setLineup(data.data.data) })
+    api.get<unknown>('/products', { params: { per_page: 6 } })
+      .then(({ data }) => {
+        const page = parseApiPage<ProductRecord>(data, '/products')
+        if (active) setLineup(page.data)
+      })
       .catch((catalogError: unknown) => {
         if (active) setLineupError(apiErrorMessage(catalogError, 'Unable to load published EVEE products.'))
       })
       .finally(() => { if (active) setLineupLoading(false) })
     return () => { active = false }
-  }, [])
+  }, [lineupRetryKey])
   useEffect(() => {
     let active = true
-    api.get<{ data: SiteMedia[] }>('/cms/media')
-      .then(({ data }) => { if (active) setSiteMedia(data.data) })
+    api.get<unknown>('/cms/media')
+      .then(({ data }) => { if (active) setSiteMedia(parseApiArray<SiteMedia>(data, '/cms/media')) })
       .catch((mediaError: unknown) => {
         if (active) setSiteMediaError(apiErrorMessage(mediaError, 'Homepage media is temporarily unavailable.'))
       })
     return () => { active = false }
-  }, [])
+  }, [mediaRetryKey])
   const heroSlides = siteMedia
     .filter(item => item.placement === 'hero')
     .sort((a, b) => (a.slot ?? 5) - (b.slot ?? 5) || a.sort_order - b.sort_order)
@@ -777,7 +870,13 @@ function Home() {
       <motion.div className="scroll-progress" style={{ scaleX: scrollYProgress }} aria-hidden="true" />
 
       <HomeHeroCarousel slides={heroSlides} />
-      {siteMediaError && <p className="cms-media-status" role="status">{siteMediaError} Showing the default EVEE banner.</p>}
+      {siteMediaError && <p className="cms-media-status" role="status">
+        {siteMediaError} Showing the default EVEE banner.
+        <button type="button" className="inline-retry" onClick={() => {
+          setSiteMediaError('')
+          setMediaRetryKey(key => key + 1)
+        }}>Retry</button>
+      </p>}
 
       <section className="home-trust-strip" aria-label="EVEE service options">
         <Link className="trust-item" to="/services">
@@ -815,7 +914,14 @@ function Home() {
         {lineupLoading ? (
           <p className="catalog-message" role="status">Loading published EVEE products…</p>
         ) : lineupError ? (
-          <p className="form-error catalog-message" role="alert">{lineupError}</p>
+          <div className="form-error catalog-message" role="alert">
+            <span>{lineupError}</span>
+            <button type="button" className="inline-retry" onClick={() => {
+              setLineupError('')
+              setLineupLoading(true)
+              setLineupRetryKey(key => key + 1)
+            }}>Retry</button>
+          </div>
         ) : lineup.length > 0 ? (
           <div className="lineup-grid">
             {lineup.slice(0, 4).map((product, index) => (
@@ -925,14 +1031,17 @@ function PageHeading({ eyebrow, title, copy }: { eyebrow: string; title: string;
    SERVICES PAGE
    ============================================================ */
 function ServicesPage() {
-  const { services, loading, error } = useServiceCatalog()
+  const { services, loading, error, retry } = useServiceCatalog()
 
   return (
     <>
       <PageHeading eyebrow="OUR SERVICES" title="Care for every part of your ride" copy="Explore the services currently offered by the EVEE workshop. Findings and recommendations are confirmed after inspection." />
       <section className="section">
         {loading && <p className="catalog-message" role="status">Loading available services…</p>}
-        {error && <p className="form-error catalog-message" role="alert">{error}</p>}
+        {error && <p className="form-error catalog-message" role="alert">
+          {error}
+          <button type="button" className="inline-retry" onClick={retry}>Retry</button>
+        </p>}
         {!loading && !error && services.length === 0 && <p className="catalog-message">No services are available right now. Please contact the service center.</p>}
         {!loading && !error && services.length > 0 && <div className="service-grid">
           {services.map(({ id, slug, name, description, price, duration_minutes }) => {
@@ -981,12 +1090,17 @@ function BookingPage() {
     if (!form.preferred_date) return
 
     const controller = new AbortController()
-    api.get<{ data: { available_slots: string[] } }>('/bookings/availability', {
+    api.get<unknown>('/bookings/availability', {
       params: { date: form.preferred_date },
       signal: controller.signal,
     })
       .then(({ data }) => {
-        setAvailableSlots(data.data.available_slots)
+        setAvailableSlots(parseApiArrayField<string>(
+          data,
+          'available_slots',
+          '/bookings/availability',
+          (slot): slot is string => typeof slot === 'string',
+        ))
       })
       .catch((availabilityRequestError: unknown) => {
         if (axios.isCancel(availabilityRequestError)) return
@@ -1047,7 +1161,10 @@ function BookingPage() {
         <div className="stepper" aria-label="Booking progress"><span aria-current={step === 1 ? 'step' : undefined} className={step >= 1 ? 'active' : ''}>1. Customer</span><span aria-current={step === 2 ? 'step' : undefined} className={step >= 2 ? 'active' : ''}>2. Vehicle</span><span aria-current={step === 3 ? 'step' : undefined} className={step >= 3 ? 'active' : ''}>3. Appointment</span></div>
         {step === 1 && <div className="form-grid"><label>Full name<input required value={form.customer_name} onChange={e => update('customer_name', e.target.value)} /></label><label>Phone<input required value={form.phone} onChange={e => update('phone', e.target.value)} /></label><label>Email<input type="email" value={form.email} onChange={e => update('email', e.target.value)} /></label><label>Address<input value={form.address} onChange={e => update('address', e.target.value)} /></label></div>}
         {step === 2 && <div className="form-grid"><label>Vehicle type and model<input required value={form.scooter_model} onChange={e => update('scooter_model', e.target.value)} placeholder="e.g. EVEE electric scooter or motorcycle model" /></label><label>Registration number<input value={form.registration_number} onChange={e => update('registration_number', e.target.value)} /></label><label className="full">What should we inspect?<textarea value={form.problem_description} onChange={e => update('problem_description', e.target.value)} /></label></div>}
-        {step === 3 && <div className="form-grid"><label>Preferred date<input required type="date" min={minimumBookingDate} value={form.preferred_date} onChange={e => { const date = e.target.value; setAvailableSlots([]); setAvailabilityError(''); setAvailabilityLoading(Boolean(date)); setError(''); update('preferred_date', date); update('preferred_time', '') }} /></label><label>Appointment slot<select required value={form.preferred_time} onChange={e => update('preferred_time', e.target.value)} disabled={!form.preferred_date || availabilityLoading || Boolean(availabilityError) || availableSlots.length === 0}><option value="">{availabilityLoading ? 'Checking availability…' : availabilityError ? 'Availability unavailable' : !form.preferred_date ? 'Choose a date first' : availableSlots.length ? 'Choose an available time' : 'No times available for this date'}</option>{availableSlots.map(slot => <option key={slot} value={slot}>{slot}</option>)}</select></label><label>Service category<select required value={form.service_id} onChange={e => update('service_id', e.target.value)} disabled={catalog.loading || Boolean(catalog.error) || catalog.services.length === 0}><option value="" disabled>{catalog.loading ? 'Loading services…' : 'Choose a service'}</option>{catalog.services.map(service => <option value={service.id} key={service.id}>{service.name}</option>)}</select></label>{availabilityLoading && <p className="catalog-message full" role="status">Checking appointment times…</p>}{availabilityError && <p className="form-error full" role="alert">{availabilityError}</p>}{form.preferred_date && !availabilityLoading && !availabilityError && availableSlots.length === 0 && <p className="catalog-message full" role="status">No appointment times are available on this date. Please choose another date.</p>}{catalog.error && <p className="form-error full" role="alert">{catalog.error}</p>}{!catalog.loading && !catalog.error && catalog.services.length === 0 && <p className="form-error full">No services are available for booking right now.</p>}</div>}
+        {step === 3 && <div className="form-grid"><label>Preferred date<input required type="date" min={minimumBookingDate} value={form.preferred_date} onChange={e => { const date = e.target.value; setAvailableSlots([]); setAvailabilityError(''); setAvailabilityLoading(Boolean(date)); setError(''); update('preferred_date', date); update('preferred_time', '') }} /></label><label>Appointment slot<select required value={form.preferred_time} onChange={e => update('preferred_time', e.target.value)} disabled={!form.preferred_date || availabilityLoading || Boolean(availabilityError) || availableSlots.length === 0}><option value="">{availabilityLoading ? 'Checking availability…' : availabilityError ? 'Availability unavailable' : !form.preferred_date ? 'Choose a date first' : availableSlots.length ? 'Choose an available time' : 'No times available for this date'}</option>{availableSlots.map(slot => <option key={slot} value={slot}>{slot}</option>)}</select></label><label>Service category<select required value={form.service_id} onChange={e => update('service_id', e.target.value)} disabled={catalog.loading || Boolean(catalog.error) || catalog.services.length === 0}><option value="" disabled>{catalog.loading ? 'Loading services…' : 'Choose a service'}</option>{catalog.services.map(service => <option value={service.id} key={service.id}>{service.name}</option>)}</select></label>{availabilityLoading && <p className="catalog-message full" role="status">Checking appointment times…</p>}{availabilityError && <p className="form-error full" role="alert">{availabilityError}</p>}{form.preferred_date && !availabilityLoading && !availabilityError && availableSlots.length === 0 && <p className="catalog-message full" role="status">No appointment times are available on this date. Please choose another date.</p>}        {catalog.error && <p className="form-error full" role="alert">
+          {catalog.error}
+          <button type="button" className="inline-retry" onClick={catalog.retry}>Retry</button>
+        </p>}{!catalog.loading && !catalog.error && catalog.services.length === 0 && <p className="form-error full">No services are available for booking right now.</p>}</div>}
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="form-actions">{step > 1 && <button type="button" className="button button-outline" onClick={() => { setError(''); setStep(current => current - 1) }}>Back</button>} {step < 3 ? <button type="button" className="button" onClick={continueBooking}>Continue</button> : <button className="button" type="submit" disabled={submitting || availabilityLoading || Boolean(availabilityError) || !form.preferred_time || !availableSlots.includes(form.preferred_time) || catalog.loading || Boolean(catalog.error) || catalog.services.length === 0}>{submitting ? 'Submitting booking…' : 'Confirm booking'}</button>}</div>
       </form>
@@ -1060,7 +1177,7 @@ function BookingPage() {
    ============================================================ */
 function TrackPage() {
   const [form, setForm] = useState({ booking_id: '', phone: '' })
-  const [booking, setBooking] = useState<any>(null)
+  const [booking, setBooking] = useState<TrackedBooking | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const submit = async (event: FormEvent) => {
@@ -1069,8 +1186,8 @@ function TrackPage() {
     setBooking(null)
     setLoading(true)
     try {
-      const { data } = await api.post('/service-tracking', form)
-      setBooking(data.data)
+      const { data } = await api.post<unknown>('/service-tracking', form)
+      setBooking(parseApiRecord<TrackedBooking>(data, '/service-tracking'))
     } catch (e: any) {
       setError(e.response?.data?.message || 'Booking not found. Check the reference and phone number.')
     } finally {
@@ -1104,16 +1221,16 @@ function TrackPage() {
    ============================================================ */
 function ProductDetailPage() {
   const { id = '' } = useParams<{ id: string }>()
-  const [product, setProduct] = useState<any>(null)
+  const [product, setProduct] = useState<ProductDetailRecord | null>(null)
   const [error, setError] = useState('')
   const [quantity, setQuantity] = useState(1)
   const [cartMessage, setCartMessage] = useState('')
 
   useEffect(() => {
     if (!id) return
-    api.get<{ data: any }>(`/products/${id}`)
-      .then(({ data }) => setProduct(data.data))
-      .catch(() => setError('This product could not be found.'))
+    api.get<unknown>(`/products/${id}`)
+      .then(({ data }) => setProduct(parseApiRecord<ProductDetailRecord>(data, `/products/${id}`)))
+      .catch((error: unknown) => setError(apiErrorMessage(error, 'This product could not be found.')))
   }, [id])
 
   const addToCart = async () => {
@@ -1145,7 +1262,7 @@ function ProductDetailPage() {
         <h2>{Number(product.price) > 0 ? `PKR ${Number(product.price).toLocaleString('en-PK')}` : 'Ask for price'}</h2>
         <p className={product.stock > 0 ? 'product-availability available' : 'product-availability'}>{product.stock > 0 ? `${product.stock} in stock` : 'Check availability'}</p>
         <p>{product.description || 'No additional description is available.'}</p>
-        {product.specifications && <div className="product-specifications"><span>Available specifications</span><pre>{typeof product.specifications === 'string' ? product.specifications : JSON.stringify(product.specifications, null, 2)}</pre></div>}
+        {product.specifications != null && <div className="product-specifications"><span>Available specifications</span><pre>{typeof product.specifications === 'string' ? product.specifications : JSON.stringify(product.specifications, null, 2)}</pre></div>}
         <label className="product-quantity">Quantity<input type="number" min="1" max={Math.max(1, product.stock)} value={quantity} onChange={event => setQuantity(Math.max(1, Number(event.target.value) || 1))} /></label>
         <DepotOrderButton label="Add to cart" doneLabel="Added" doneMessage={`${product.name} was added to your EVEE cart.`} disabled={product.stock <= 0} onAction={() => void addToCart()} />
         {cartMessage && <p className="form-success" role="status">{cartMessage}</p>}
@@ -1161,13 +1278,14 @@ function CompareProductsPage() {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    api.get<{ data: { data: ProductRecord[] } }>('/products', { params: { per_page: 50 } })
+    api.get<unknown>('/products', { params: { per_page: 50 } })
       .then(({ data }) => {
-        setProducts(data.data.data)
-        if (data.data.data[0]) setLeftId(String(data.data.data[0].id))
-        if (data.data.data[1]) setRightId(String(data.data.data[1].id))
+        const products = parseApiPage<ProductRecord>(data, '/products').data
+        setProducts(products)
+        if (products[0]) setLeftId(String(products[0].id))
+        if (products[1]) setRightId(String(products[1].id))
       })
-      .catch(() => setError('Unable to load vehicle options.'))
+      .catch((error: unknown) => setError(apiErrorMessage(error, 'Unable to load vehicle options.')))
   }, [])
 
   const left = products.find(product => String(product.id) === leftId)
@@ -1205,32 +1323,34 @@ function VehicleCatalogPage() {
   }>({ key: '', catalog: null, error: '' })
   const [categories, setCategories] = useState<ProductCategory[]>([])
   const [categoryError, setCategoryError] = useState('')
+  const [categoryRetryKey, setCategoryRetryKey] = useState(0)
+  const [catalogRetryKey, setCatalogRetryKey] = useState(0)
   const [query, setQuery] = useState('')
   const [submittedQuery, setSubmittedQuery] = useState('')
   const [categoryId, setCategoryId] = useState('')
   const [sort, setSort] = useState('newest')
   const [inStockOnly, setInStockOnly] = useState(false)
   const [page, setPage] = useState(1)
-  const requestKey = JSON.stringify([categoryId, inStockOnly, page, sort, submittedQuery])
+  const requestKey = JSON.stringify([categoryId, inStockOnly, page, sort, submittedQuery, catalogRetryKey])
   const loading = catalogState.key !== requestKey
   const catalog = loading ? null : catalogState.catalog
   const error = loading ? '' : catalogState.error
 
   useEffect(() => {
     const controller = new AbortController()
-    api.get<{ data: ProductCategory[] }>('/categories', { signal: controller.signal })
-      .then(({ data }) => setCategories(data.data))
+    api.get<unknown>('/categories', { signal: controller.signal })
+      .then(({ data }) => setCategories(parseApiArray<ProductCategory>(data, '/categories')))
       .catch((categoryRequestError: unknown) => {
         if (!axios.isCancel(categoryRequestError)) {
           setCategoryError(apiErrorMessage(categoryRequestError, 'Categories are temporarily unavailable.'))
         }
       })
     return () => controller.abort()
-  }, [])
+  }, [categoryRetryKey])
 
   useEffect(() => {
     const controller = new AbortController()
-    api.get<{ data: { data: ProductRecord[]; current_page: number; last_page: number } }>('/search', {
+    api.get<unknown>('/search', {
       params: {
         q: submittedQuery || undefined,
         category_id: categoryId || undefined,
@@ -1241,7 +1361,7 @@ function VehicleCatalogPage() {
       },
       signal: controller.signal,
     })
-      .then(({ data }) => setCatalogState({ key: requestKey, catalog: data.data, error: '' }))
+      .then(({ data }) => setCatalogState({ key: requestKey, catalog: parseApiPage<ProductRecord>(data, '/search'), error: '' }))
       .catch((catalogRequestError: unknown) => {
         if (!axios.isCancel(catalogRequestError)) {
           setCatalogState({
@@ -1292,11 +1412,20 @@ function VehicleCatalogPage() {
           </label>
         </div>
       </div>
-      {categoryError && <p className="catalog-filter-error" role="status">{categoryError}</p>}
+      {categoryError && <p className="catalog-filter-error" role="alert">
+        {categoryError}
+        <button type="button" className="inline-retry" onClick={() => {
+          setCategoryError('')
+          setCategoryRetryKey(key => key + 1)
+        }}>Retry categories</button>
+      </p>}
       {loading && <div className="lineup-grid vehicle-catalog-grid catalog-skeleton-grid" aria-label="Loading catalog" aria-busy="true">
         {Array.from({ length: 4 }, (_, index) => <div className="catalog-skeleton-card" key={index}><div /><span /><strong /><small /></div>)}
       </div>}
-      {error && <p className="form-error catalog-message" role="alert">{error}</p>}
+      {error && <p className="form-error catalog-message" role="alert">
+        {error}
+        <button type="button" className="inline-retry" onClick={() => setCatalogRetryKey(key => key + 1)}>Retry</button>
+      </p>}
       {!loading && !error && catalog?.data.length === 0 && <div className="empty-state catalog-empty"><Bike /><h2>No matching products</h2><p>Try changing your search or filters to see available EVEE products.</p></div>}
       {!loading && !error && catalog && catalog.data.length > 0 && <div className="lineup-grid vehicle-catalog-grid">
         {catalog.data.map((product, index) => <article className="lineup-card" key={product.id}>
@@ -1332,17 +1461,18 @@ function PartsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [cartMessage, setCartMessage] = useState('')
+  const [retryKey, setRetryKey] = useState(0)
 
   useEffect(() => {
     let active = true
-    api.get<{ data: { data: ProductRecord[]; current_page: number; last_page: number } }>('/products', {
+    api.get<unknown>('/products', {
       params: { search: submittedQuery || undefined, page, per_page: 12 },
     })
-      .then(({ data }) => { if (active) setCatalog(data.data) })
-      .catch(() => { if (active) setError('Unable to load the parts catalogue. Please try again shortly.') })
+      .then(({ data }) => { if (active) setCatalog(parseApiPage<ProductRecord>(data, '/products')) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load the parts catalogue. Please try again shortly.')) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [submittedQuery, page])
+  }, [submittedQuery, page, retryKey])
 
   const search = (event: FormEvent) => {
     event.preventDefault()
@@ -1382,7 +1512,14 @@ function PartsPage() {
           </div>
         </form>
         {loading && <p className="catalog-message" role="status">Loading parts…</p>}
-        {error && <p className="form-error catalog-message" role="alert">{error}</p>}
+        {error && <p className="form-error catalog-message" role="alert">
+          {error}
+          <button type="button" className="inline-retry" onClick={() => {
+            setError('')
+            setLoading(true)
+            setRetryKey(key => key + 1)
+          }}>Retry</button>
+        </p>}
         {!loading && !error && catalog?.data.length === 0 && <div className="empty-state catalog-empty"><Wrench /><h2>No parts found</h2><p>Try a different search or contact the service center for help.</p></div>}
         {!loading && !error && catalog && catalog.data.length > 0 && <>
           <div className="product-grid">
@@ -1458,39 +1595,50 @@ function ContactPage() {
    ============================================================ */
 function CartPage() {
   const navigate = useNavigate()
-  const [cart, setCart] = useState<any>(null)
+  const [cart, setCart] = useState<CartRecord | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const sessionId = localStorage.getItem('evee_cart_session')
   const loadCart = async () => {
     if (!sessionId) { setCart({ items: [], subtotal: '0.00' }); setLoading(false); return }
     try {
-      const { data } = await api.get('/cart', { params: { session_id: sessionId } })
-      setCart(data.data)
-    } catch (e: any) {
-      setError(e.response?.data?.message || 'Unable to load cart.')
+      const { data } = await api.get<unknown>('/cart', { params: { session_id: sessionId } })
+      const cartData = parseApiRecord<Omit<CartRecord, 'items'>>(data, '/cart')
+      setCart({ ...cartData, items: parseApiArrayField<CartItemRecord>(data, 'items', '/cart') })
+    } catch (e: unknown) {
+      setError(apiErrorMessage(e, 'Unable to load cart.'))
     } finally { setLoading(false) }
   }
   useEffect(() => { void loadCart() }, [])
   const updateQuantity = async (id: number, quantity: number) => {
     if (!sessionId) return
-    await api.put(`/cart/items/${id}`, { session_id: sessionId, quantity })
-    await loadCart()
+    setError('')
+    try {
+      await api.put(`/cart/items/${id}`, { session_id: sessionId, quantity })
+      await loadCart()
+    } catch (error: unknown) {
+      setError(apiErrorMessage(error, 'Unable to update the cart item.'))
+    }
   }
   const removeItem = async (id: number) => {
     if (!sessionId) return
-    await api.delete(`/cart/items/${id}`, { data: { session_id: sessionId } })
-    await loadCart()
+    setError('')
+    try {
+      await api.delete(`/cart/items/${id}`, { data: { session_id: sessionId } })
+      await loadCart()
+    } catch (error: unknown) {
+      setError(apiErrorMessage(error, 'Unable to remove the cart item.'))
+    }
   }
   return <>
     <PageHeading eyebrow="SHOPPING CART" title="Your EVEE cart" copy="Review availability and quantities before secure checkout." />
     <section className="section">
       {loading && <p className="catalog-message">Loading cart…</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
-      {!loading && cart?.items?.length === 0 && <div className="empty-state catalog-empty"><Package /><h2>Your cart is empty</h2><Link className="button" to="/parts">Continue shopping</Link></div>}
-      {!loading && cart?.items?.length > 0 && <div className="cart-layout">
+      {!loading && cart && cart.items.length === 0 && <div className="empty-state catalog-empty"><Package /><h2>Your cart is empty</h2><Link className="button" to="/parts">Continue shopping</Link></div>}
+      {!loading && cart && cart.items.length > 0 && <div className="cart-layout">
         <div className="cart-items">
-          {cart.items.map((item: any) => <article className="cart-item" key={item.id}>
+          {cart.items.map(item => <article className="cart-item" key={item.id}>
             <div className="cart-item-art"><Wrench size={28} /></div>
             <div><strong>{item.name}</strong><span>{item.sku || 'EVEE part'}</span><small>{item.active && item.stock > 0 ? `${item.stock} available` : 'Unavailable'}</small></div>
             <label>Quantity<input type="number" min="1" max={item.stock} value={item.quantity} onChange={event => void updateQuantity(item.id, Number(event.target.value))} /></label>
@@ -1515,7 +1663,7 @@ function CheckoutPage() {
     const sessionId = localStorage.getItem('evee_cart_session')
     if (!sessionId) { setError('Your cart is empty.'); return }
     try {
-      const { data } = await api.post('/checkout', {
+      const { data } = await api.post<unknown>('/checkout', {
         session_id: sessionId,
         customer_name: form.get('customer_name'),
         email: form.get('email'),
@@ -1529,7 +1677,7 @@ function CheckoutPage() {
         payment_reference: form.get('payment_reference'),
         shipping: form.get('shipping') || 0,
       })
-      setSubmitted(data.data)
+      setSubmitted(parseApiRecord<CheckoutResult>(data, '/checkout'))
       localStorage.removeItem('evee_cart_session')
     } catch (e: any) {
       setError(e.response?.data?.message || 'Unable to complete checkout.')
@@ -1558,9 +1706,9 @@ function CheckoutPage() {
 }
 
 function CustomerAccountPage() {
-  const [profile, setProfile] = useState<any>(null)
-  const [orders, setOrders] = useState<any[]>([])
-  const [notifications, setNotifications] = useState<any[]>([])
+  const [profile, setProfile] = useState<CustomerProfile | null>(null)
+  const [orders, setOrders] = useState<CustomerOrderRecord[]>([])
+  const [notifications, setNotifications] = useState<NotificationRecord[]>([])
   const [error, setError] = useState('')
   const [securityMessage, setSecurityMessage] = useState('')
   const [profileMessage, setProfileMessage] = useState('')
@@ -1569,9 +1717,15 @@ function CustomerAccountPage() {
     if (!token) { setError('Please sign in to open your account.'); return }
     const config = { headers: { Authorization: `Bearer ${token}` } }
     Promise.all([
-      api.get('/customer/profile', config).then(({ data }) => setProfile(data.data)).catch(() => undefined),
-      api.get('/customer/orders', config).then(({ data }) => setOrders(data.data.data ?? [])).catch(() => undefined),
-      api.get('/notifications', config).then(({ data }) => setNotifications(data.data.data ?? [])).catch(() => undefined),
+      api.get<unknown>('/customer/profile', config)
+        .then(({ data }) => setProfile(parseApiRecord<CustomerProfile>(data, '/customer/profile')))
+        .catch((error: unknown) => setError(apiErrorMessage(error, 'Unable to load the customer profile.'))),
+      api.get<unknown>('/customer/orders', config)
+        .then(({ data }) => setOrders(parseApiPage<CustomerOrderRecord>(data, '/customer/orders').data))
+        .catch((error: unknown) => setError(apiErrorMessage(error, 'Unable to load customer orders.'))),
+      api.get<unknown>('/notifications', config)
+        .then(({ data }) => setNotifications(parseApiPage<NotificationRecord>(data, '/notifications').data))
+        .catch((error: unknown) => setError(apiErrorMessage(error, 'Unable to load notifications.'))),
     ])
   }, [])
   const changePassword = async (event: FormEvent<HTMLFormElement>) => {
@@ -1616,7 +1770,7 @@ function CustomerAccountPage() {
       {profile && <div className="customer-summary"><strong>{profile.user.name}</strong><span>{profile.user.email}</span><span>{profile.user.phone || 'No phone added'}</span></div>}
       {profile && <form className="form-section track-form" onSubmit={updateProfile}><h2>Profile</h2><div className="form-grid"><label>Full name<input name="name" defaultValue={profile.user.name} required /></label><label>Phone<input name="phone" type="tel" defaultValue={profile.user.phone || ''} /></label></div>{profileMessage && <p className="form-success" role="status">{profileMessage}</p>}<button className="button" type="submit">Save profile</button></form>}
       <div className="customer-order-grid">{orders.length ? orders.map(order => <article className="service-card" key={order.id}><span className="eyebrow">{order.reference}</span><h3>PKR {Number(order.total).toLocaleString('en-PK')}</h3><p>Status: {order.status} · Payment: {order.payment_status}</p><Link to={`/track-order/${order.reference}`}>Track order <ChevronRight size={15} /></Link></article>) : <div className="empty-state"><Box /><h2>No orders yet</h2><Link className="text-link" to="/parts">Explore EVEE parts</Link></div>}</div>
-      {notifications.length > 0 && <div className="notification-list"><h2>Notifications</h2>{notifications.map((item: any) => <article key={item.id}><strong>{item.type}</strong><p>{item.message}</p></article>)}</div>}
+      {notifications.length > 0 && <div className="notification-list"><h2>Notifications</h2>{notifications.map(item => <article key={item.id}><strong>{item.type}</strong><p>{item.message}</p></article>)}</div>}
       <form className="form-section track-form" onSubmit={changePassword}>
         <h2>Account security</h2>
         <div className="form-grid">
@@ -1632,14 +1786,14 @@ function CustomerAccountPage() {
 }
 
 function TechnicianPortalPage() {
-  const [jobs, setJobs] = useState<any[]>([])
+  const [jobs, setJobs] = useState<TechnicianJobRecord[]>([])
   const [error, setError] = useState('')
   useEffect(() => {
     const token = localStorage.getItem('evee_token')
     if (!token) { setError('Please sign in as a technician.'); return }
-    api.get('/technician/jobs', { headers: { Authorization: `Bearer ${token}` } })
-      .then(({ data }) => setJobs(data.data.data ?? []))
-      .catch(() => setError('Assigned jobs are unavailable for this account.'))
+    api.get<unknown>('/technician/jobs', { headers: { Authorization: `Bearer ${token}` } })
+      .then(({ data }) => setJobs(parseApiPage<TechnicianJobRecord>(data, '/technician/jobs').data))
+      .catch((error: unknown) => setError(apiErrorMessage(error, 'Assigned jobs are unavailable for this account.')))
   }, [])
   return <><PageHeading eyebrow="TECHNICIAN PORTAL" title="Assigned service jobs" copy="Only appointments assigned to your technician account are displayed." /><section className="section">{error && <p className="form-error" role="alert">{error}</p>}<div className="customer-order-grid">{jobs.map(job => <article className="service-card" key={job.id}><span className="eyebrow">{job.reference}</span><h3>{job.scooter_model}</h3><p>{job.preferred_date} · {job.preferred_time}</p><p>Status: {job.status}</p></article>)}{jobs.length === 0 && !error && <div className="empty-state"><Wrench /><h2>No assigned jobs</h2></div>}</div></section></>
 }
@@ -1647,14 +1801,14 @@ function TechnicianPortalPage() {
 function OrderTrackingPage() {
   const { reference = '' } = useParams<{ reference: string }>()
   const [form, setForm] = useState({ phone: '' })
-  const [order, setOrder] = useState<any>(null)
+  const [order, setOrder] = useState<TrackedOrder | null>(null)
   const [error, setError] = useState('')
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     setError('')
     try {
-      const { data } = await api.post('/orders/track', { reference, phone: form.phone })
-      setOrder(data.data)
+      const { data } = await api.post<unknown>('/orders/track', { reference, phone: form.phone })
+      setOrder(parseApiRecord<TrackedOrder>(data, '/orders/track'))
     } catch (e: any) {
       setError(e.response?.data?.message || 'Order could not be found.')
     }
@@ -1684,12 +1838,14 @@ function LoginPage() {
             password: form.get('password'),
             password_confirmation: form.get('password_confirmation'),
           }
-      const { data } = await api.post(endpoint, payload)
-      localStorage.setItem('evee_token', data.data.token)
-      const me = await api.get('/auth/me', { headers: { Authorization: `Bearer ${data.data.token}` } })
-      navigate(me.data.data.role_name === 'admin' ? '/dashboard' : me.data.data.role_name === 'technician' ? '/technician' : '/account')
-    } catch (e: any) {
-      setError(e.response?.data?.message || (mode === 'login' ? 'Login failed.' : 'Registration failed.'))
+      const { data } = await api.post<unknown>(endpoint, payload)
+      const credentials = parseApiRecord<{ token: string }>(data, endpoint)
+      const me = await api.get<unknown>('/auth/me', { headers: { Authorization: `Bearer ${credentials.token}` } })
+      const user = parseApiRecord<{ role_name: string }>(me.data, '/auth/me')
+      localStorage.setItem('evee_token', credentials.token)
+      navigate(user.role_name === 'admin' ? '/dashboard' : user.role_name === 'technician' ? '/technician' : '/account')
+    } catch (error: unknown) {
+      setError(apiErrorMessage(error, mode === 'login' ? 'Login failed.' : 'Registration failed.'))
     }
   }
   return (
@@ -1749,6 +1905,7 @@ function SiteMediaManager() {
   const [file, setFile] = useState<File | null>(null)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null)
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [fileInputKey, setFileInputKey] = useState(0)
@@ -1756,10 +1913,10 @@ function SiteMediaManager() {
   useEffect(() => {
     let active = true
     const token = localStorage.getItem('evee_token')
-    api.get<{ data: SiteMedia[] }>('/admin/site-media', {
+    api.get<unknown>('/admin/site-media', {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
-      .then(({ data }) => { if (active) setMedia(data.data) })
+      .then(({ data }) => { if (active) setMedia(parseApiArray<SiteMedia>(data, '/admin/site-media')) })
       .catch((error: unknown) => {
         if (active) setListError(apiErrorMessage(error, 'Unable to load website media.'))
       })
@@ -1807,9 +1964,15 @@ function SiteMediaManager() {
     Object.entries(form).forEach(([key, value]) => payload.append(key, key === 'is_active' ? (value ? '1' : '0') : String(value)))
     if (file) payload.append('file', file)
     const token = localStorage.getItem('evee_token')
-    const config = { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+    const config = {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      onUploadProgress: (event: AxiosProgressEvent) => {
+        if (event.total && event.total > 0) setUploadPercent(Math.round((event.loaded / event.total) * 100))
+      },
+    }
 
     setSaving(true)
+    setUploadPercent(null)
     try {
       if (editingId) {
         await api.post(`/admin/site-media/${editingId}`, payload, config)
@@ -1823,6 +1986,7 @@ function SiteMediaManager() {
       setActionError(apiErrorMessage(error, 'Unable to save website media.'))
     } finally {
       setSaving(false)
+      setUploadPercent(null)
     }
   }
 
@@ -1896,13 +2060,22 @@ function SiteMediaManager() {
             <input key={fileInputKey} type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime" required={!editingId} onChange={event => setFile(event.target.files?.[0] ?? null)} />
             <small>JPG, PNG, WebP, GIF, MP4, WebM or MOV. Choose a new file to replace the current one.</small>
           </label>
-          <button className="glass-export site-media-submit" type="submit" disabled={saving}>{saving ? 'Saving media…' : editingId ? 'Save changes' : 'Upload media'}</button>
+          <button className="glass-export site-media-submit" type="submit" disabled={saving}>
+            {saving ? uploadPercent === null ? 'Saving media…' : `Uploading ${uploadPercent}%…` : editingId ? 'Save changes' : 'Upload media'}
+          </button>
         </form>
 
         <section className="site-media-admin-library" aria-label="Uploaded website media">
           <div className="site-media-library-heading"><h4>Uploaded media</h4><span>{media.length} items</span></div>
           {loading && <p className="glass-empty" role="status">Loading media library…</p>}
-          {listError && <p className="glass-alert" role="alert">{listError}</p>}
+          {listError && <p className="glass-alert" role="alert">
+            {listError}
+            <button type="button" className="inline-retry" onClick={() => {
+              setLoading(true)
+              setListError('')
+              setReloadKey(key => key + 1)
+            }}>Retry</button>
+          </p>}
           {!loading && !listError && media.length === 0 && <p className="glass-empty">No media uploaded yet. Add the first homepage image or video.</p>}
           <div className="site-media-library-grid">
             {media.map(item => (
@@ -1942,7 +2115,7 @@ function DashboardPage() {
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([])
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([])
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([])
-  const [salesReport, setSalesReport] = useState<any>(null)
+  const [salesReport, setSalesReport] = useState<SalesReport | null>(null)
   const [loading, setLoading] = useState(hasToken)
   const [activeView, setActiveView] = useState('Overview')
   const [searchTerm, setSearchTerm] = useState('')
@@ -1955,36 +2128,36 @@ function DashboardPage() {
     const token = localStorage.getItem('evee_token')
     if (!token) return () => { active = false }
     const config = { headers: { Authorization: `Bearer ${token}` } }
-    const statsRequest = api.get<{ data: DashboardStats }>('/admin/dashboard', config)
-      .then(({ data }) => { if (active) setStats(data.data) })
-      .catch(() => { if (active) setStatsError('Admin summary metrics are unavailable for this account.') })
-    const bookingsRequest = api.get<{ data: BookingPageData }>('/bookings', config)
-      .then(({ data }) => { if (active) setRoleData(data.data) })
-      .catch(() => { if (active) setError('Unable to load dashboard bookings.') })
-    const customersRequest = api.get<{ data: PaginatedRecords<CustomerRecord> }>('/admin/customers', config)
-      .then(({ data }) => { if (active) setCustomers(data.data.data) })
-      .catch(() => undefined)
-    const inventoryRequest = api.get<{ data: PaginatedRecords<InventoryRecord> }>('/admin/inventory', config)
-      .then(({ data }) => { if (active) setInventory(data.data.data) })
-      .catch(() => undefined)
-    const techniciansRequest = api.get<{ data: PaginatedRecords<TechnicianRecord> }>('/admin/technicians', config)
-      .then(({ data }) => { if (active) setTechnicians(data.data.data) })
-      .catch(() => undefined)
-    const salesRequest = api.get<{ data: PaginatedRecords<SaleRecord> }>('/admin/sales', config)
-      .then(({ data }) => { if (active) setSales(data.data.data) })
-      .catch(() => undefined)
-    const purchasesRequest = api.get<{ data: PaginatedRecords<PurchaseRecord> }>('/admin/purchases', config)
-      .then(({ data }) => { if (active) setPurchases(data.data.data) })
-      .catch(() => undefined)
-    const expensesRequest = api.get<{ data: PaginatedRecords<ExpenseRecord> }>('/admin/expenses', config)
-      .then(({ data }) => { if (active) setExpenses(data.data.data) })
-      .catch(() => undefined)
-    const invoicesRequest = api.get<{ data: PaginatedRecords<InvoiceRecord> }>('/admin/invoices', config)
-      .then(({ data }) => { if (active) setInvoices(data.data.data) })
-      .catch(() => undefined)
-    const salesReportRequest = api.get<{ data: any }>('/admin/reports/sales', config)
-      .then(({ data }) => { if (active) setSalesReport(data.data) })
-      .catch(() => undefined)
+    const statsRequest = api.get<unknown>('/admin/dashboard', config)
+      .then(({ data }) => { if (active) setStats(parseApiRecord<DashboardStats>(data, '/admin/dashboard')) })
+      .catch((error: unknown) => { if (active) setStatsError(apiErrorMessage(error, 'Admin summary metrics are unavailable for this account.')) })
+    const bookingsRequest = api.get<unknown>('/bookings', config)
+      .then(({ data }) => { if (active) setRoleData(parseApiPage<BookingRecord>(data, '/bookings')) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load dashboard bookings.')) })
+    const customersRequest = api.get<unknown>('/admin/customers', config)
+      .then(({ data }) => { if (active) setCustomers(parseApiPage<CustomerRecord>(data, '/admin/customers').data) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load admin customers.')) })
+    const inventoryRequest = api.get<unknown>('/admin/inventory', config)
+      .then(({ data }) => { if (active) setInventory(parseApiPage<InventoryRecord>(data, '/admin/inventory').data) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load admin inventory.')) })
+    const techniciansRequest = api.get<unknown>('/admin/technicians', config)
+      .then(({ data }) => { if (active) setTechnicians(parseApiPage<TechnicianRecord>(data, '/admin/technicians').data) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load admin technicians.')) })
+    const salesRequest = api.get<unknown>('/admin/sales', config)
+      .then(({ data }) => { if (active) setSales(parseApiPage<SaleRecord>(data, '/admin/sales').data) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load admin sales.')) })
+    const purchasesRequest = api.get<unknown>('/admin/purchases', config)
+      .then(({ data }) => { if (active) setPurchases(parseApiPage<PurchaseRecord>(data, '/admin/purchases').data) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load admin purchases.')) })
+    const expensesRequest = api.get<unknown>('/admin/expenses', config)
+      .then(({ data }) => { if (active) setExpenses(parseApiPage<ExpenseRecord>(data, '/admin/expenses').data) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load admin expenses.')) })
+    const invoicesRequest = api.get<unknown>('/admin/invoices', config)
+      .then(({ data }) => { if (active) setInvoices(parseApiPage<InvoiceRecord>(data, '/admin/invoices').data) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load admin invoices.')) })
+    const salesReportRequest = api.get<unknown>('/admin/reports/sales', config)
+      .then(({ data }) => { if (active) setSalesReport(parseApiRecord<SalesReport>(data, '/admin/reports/sales')) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load the sales report.')) })
     Promise.all([statsRequest, bookingsRequest, customersRequest, inventoryRequest, techniciansRequest, salesRequest, purchasesRequest, expensesRequest, invoicesRequest, salesReportRequest]).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [])
@@ -2077,6 +2250,7 @@ function DashboardPage() {
       </aside>
 
       <section className={`glass-workspace${activeView === 'Website media' ? ' media-workspace' : ''}`}>
+        {apiConfigurationError && <div className="glass-alert" role="alert">{apiConfigurationError}</div>}
         <header className="glass-topbar">
           <div>
             <span className="glass-kicker">EVEE WORKSPACE</span>
@@ -2270,6 +2444,7 @@ function AppShell() {
     <div className={isDashboard ? 'site-shell dashboard-shell' : location.pathname === '/' ? 'site-shell home-shell' : 'site-shell'}>
       {!isDashboard && <Header />}
       {!isDashboard && <EveeSideNav />}
+      {!isDashboard && apiConfigurationError && <div className="api-config-alert" role="alert">{apiConfigurationError}</div>}
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/services" element={<ServicesPage />} />
