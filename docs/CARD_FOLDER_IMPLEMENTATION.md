@@ -46,3 +46,12 @@ It uses:
 - 768px: PASS — no horizontal overflow
 - 1024px: PASS — no horizontal overflow
 - 1440px: PASS — no horizontal overflow
+
+## Git and deployment
+
+- GitHub branch: `fix/production-api-stability`
+- Commit: `f48ecebbcb0888162a2377563017f5cc9e029978`
+- Push: PASS
+- Vercel live URL: HTTP 200
+- Railway health URL: HTTP 200
+- Production `main` deployment: BLOCKED — remote `main` remains at `654b7fe`; merging and production deployment require owner GitHub/deployment control-plane access
