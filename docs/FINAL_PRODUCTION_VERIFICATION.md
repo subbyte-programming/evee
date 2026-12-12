@@ -78,3 +78,63 @@ The production dashboard is available at [https://evee-taupe.vercel.app/dashboar
 4. Continue monitoring deployment health and recheck the backend after later migrations or releases.
 
 The reported render/API-configuration failure is fixed in the deployed build. Business data population and authenticated admin/media write testing were not performed.
+
+---
+
+## Phase 2 audit and implementation update — 2026-12-11
+
+This update separates changes verified in the local repository from production behavior. The changes below are **not deployed**; the live Vercel and Railway deployments remain on `654b7fe` until a reviewed commit is explicitly deployed.
+
+| Area | Status | Evidence / limitation |
+|---|---|---|
+| Existing public auth behavior | PASS (code review) | Sanctum bearer token login, `/auth/me`, logout, generic invalid credentials, and server-side admin role checks inspected. |
+| Login throttling | PASS (local tests) | Five requests/minute/IP; sixth login attempt returned HTTP 429 in a feature test. |
+| Password reset implementation | PASS (local tests; deployment blocked on mail setup) | Generic forgot-password response, Laravel reset-token broker, one-time reset flow, 60-minute expiry, and revocation of existing Sanctum tokens. Test covers known/unknown email response equality and old-token invalidation. |
+| First admin provisioning | PASS (local test) | Interactive `php artisan evee:provision-admin`; first-account-only, non-echoed password input, minimum 12 characters, refuses existing admin or duplicate email/phone. Production seeder no longer creates a default admin. No production account was created. |
+| Production admin login / protected modules | BLOCKED | No owner-authorized credentials were supplied. No protected workflow was bypassed. |
+| Password reset email in production | BLOCKED | Owner must verify Railway transactional mail configuration and `APP_FRONTEND_URL`; the implementation deliberately refuses the log mailer so reset links/tokens are not written to logs. |
+| Admin module completeness | BLOCKED | See [ADMIN_MODULE_AUDIT.md](./ADMIN_MODULE_AUDIT.md); product/category/service CRUD, quotation workflow, user management, and settings management are missing. |
+| Production catalog | EMPTY | Read-only production SQL/API showed zero products, product categories, active services, and active media. No data was inserted. |
+| Production health | PASS | `GET https://evee-production.up.railway.app/api/v1/health` returned HTTP 200. |
+| Production product/categories/services/media | PASS — EMPTY | Read-only GET endpoints returned HTTP 200 with empty collections. |
+| Production booking availability | PASS | Future-date availability returned HTTP 200 and available slots. No booking was created. |
+| Protected Website Media | BLOCKED as expected | Anonymous request returned HTTP 401; no token or write request was used. |
+| Frontend lint | PASS | `npm run lint` completed with no warnings after the five React/effect warning fixes. |
+| Frontend tests/build/audit | PASS | 5 frontend tests passed; TypeScript/Vite production build passed with the production API base set; `npm audit` found 0 vulnerabilities. |
+| Backend auth tests | PASS | Added feature coverage for rate limiting, generic password-reset responses, refusal of log/discard mail transport, token revocation, and first-admin provisioning. |
+| Backend full suite / Composer audit | PASS | `php artisan test`: 28 tests / 152 assertions. `composer validate --no-check-publish` passed. Laravel updated from 12.76.0 to 12.77.0; `composer audit` reports no advisories. |
+| Responsive public pages | PARTIAL PASS | Homepage, vehicles, services, and booking loaded at 375, 390, 768, 1024, and 1440px with no horizontal overflow and no broken loaded image elements. Contact/cart/login/dashboard/product-detail were also sampled at 1440px. Detail request for nonexistent product ID 1 returned expected 404 because catalog is empty; authenticated admin layouts remain untested. |
+| Login/password reset UI | PASS (local preview) | Forgot-password and reset-password views rendered at 375px. No reset request was submitted and production email delivery was not tested. |
+| Expired-session handling | PASS (local browser; mocked 401) | With a dummy local token and a mocked protected-API 401, the app cleared `evee_token` and redirected `/dashboard` to `/login`. No real token or production write was used. |
+| Mobile navigation | PASS | At 375px, navigation opened, the Home link worked, and navigation closed after route change. |
+| Browser console/network | PARTIAL PASS | Public page sweep had no uncaught page errors or failed network requests; the intentionally requested nonexistent product ID returned API HTTP 404. |
+| Local preview API requests | EXPECTED CORS LIMITATION | The local preview origin is not the production Vercel origin, so direct browser requests from `localhost:4173` were rejected by production CORS. The expired-session test mocked the protected 401 response; this is not evidence of a production-origin CORS failure. |
+| Latest local validation | PASS | Frontend lint, 5 tests, TypeScript/Vite production build, `npm audit` (0 vulnerabilities); backend 28 tests / 152 assertions, Pint, Composer validation and audit (no advisories) all pass. |
+| Deployment IDs | BLOCKED — CURRENT CONTROL-PLANE CHECK | The previously recorded production commit is `654b7fe`; remote `main` still points to that SHA and live Vercel/Railway endpoints respond. Current Vercel/Railway dashboard status could not be refreshed: Vercel CLI has no saved login and Railway CLI is not installed. Current uncommitted changes are not deployed. |
+| Secrets / diff | PASS (local check) | No tracked `.env` files; `git diff --check` passed. No credentials or tokens were added. |
+
+### Remaining owner actions
+
+1. Confirm the latest Vercel and Railway deployment statuses/commit IDs in the owner dashboards; the current control-plane check was blocked because Vercel has no saved CLI login and Railway CLI is not installed.
+2. Configure and verify a production transactional mail transport and canonical `APP_FRONTEND_URL` in Railway. Keep credentials private.
+3. Use the Railway service terminal to run `php artisan evee:provision-admin` only after confirming the approved owner account should be the first admin. Do not use the development seeder.
+4. Supply approved real product/category records and approved media. No fake catalog data will be added.
+5. Provide an owner-authorized admin session for the protected dashboard/media/module acceptance tests. Never paste passwords or tokens into chat.
+6. Approve a staging environment and test-data cleanup approach before exercising production-like booking, contact, cart, checkout, media, or other write workflows.
+7. Complete the missing product/category/service CRUD, quotation workflow, user management, and settings modules before calling the platform end-to-end complete.
+
+## Phase 3 implementation update — 2026-12-12
+
+| Area | Status | Evidence |
+|---|---|---|
+| Product/category/service backend CRUD | PASS | Protected admin APIs implemented with validation, image support, pagination and dependency-safe deletion. |
+| Inventory adjustment | PASS | Negative-stock prevention and stock-movement audit records covered by feature tests. |
+| Quotation/status APIs | PASS | Listing and status/validity/admin-note updates added to existing schema. |
+| User/staff role/status APIs | PASS | Admin-only role/status updates prevent privilege escalation and self deactivation. |
+| Business settings APIs | PASS | Protected settings read/update routes added; secrets remain environment-owned and are not returned. |
+| Account suspension | PASS | Local migration and login enforcement implemented. |
+| Frontend module navigation | PARTIAL | Real-data module views and empty/error states were wired for products, categories, services, quotations, users and settings. |
+| Frontend CRUD forms | BLOCKED | API-only implementation complete; browser create/edit/delete forms require follow-up UI work. |
+| Full backend suite | PASS | 31 tests / 164 assertions passed locally. |
+| Frontend lint/test/build/audit | PASS | Lint passed, 5 frontend tests passed, production build passed, npm audit found 0 vulnerabilities. |
+| Production deployment | BLOCKED | Owner/control-plane credentials were not supplied and changes remain uncommitted. |

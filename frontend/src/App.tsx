@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion'
 import {
   BatteryCharging, CalendarCheck, ChevronRight, CircleGauge, Menu, Phone,
   ShieldCheck, Wrench, X, Zap, LayoutDashboard, CalendarDays, Users,
   Package, ClipboardCheck, Search, Download,
-  ArrowRight, Box, CircleDollarSign,
+  ArrowRight, Box, CircleDollarSign, Eye, EyeOff,
   Disc3, Lightbulb, Gauge, Battery, MapPin, Bike, Cog
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -14,6 +14,9 @@ import axios from 'axios'
 import type { AxiosProgressEvent } from 'axios'
 import DepotOrderButton from './components/ui/depot-order-button'
 import EveeSideNav from './components/ui/evee-side-nav'
+import AdminResourcePage from './components/admin/AdminResourcePage'
+import { CardFolder } from '@/components/ui/card-folder'
+import { DigitSwap } from '@/components/ui/card-folder-utils/digit-swap'
 import api, {
   ApiConfigurationError,
   ApiResponseError,
@@ -171,6 +174,44 @@ type TechnicianRecord = {
   email: string | null
   phone: string | null
   created_at: string
+}
+
+type AdminModuleRecord = {
+  id: number
+  name?: string
+  title?: string
+  reference?: string
+  email?: string
+  role_name?: string
+  active?: boolean
+  status?: string
+  price?: number | string
+  stock?: number
+  sku?: string
+  key?: string
+  value?: string
+}
+
+type AdminProfileRecord = {
+  id: number
+  name: string
+  email: string
+  phone: string | null
+  role_name: string
+  active: boolean
+  active_sessions: number
+  created_at: string
+}
+
+type ActivityRecord = {
+  id: number
+  action: string
+  subject_type: string | null
+  subject_id: number | null
+  changes: string | null
+  created_at: string
+  user_name: string | null
+  user_email: string | null
 }
 
 function productImageUrl(image: string) {
@@ -338,6 +379,12 @@ type CheckoutResult = {
   payment_status: string
 }
 
+async function fetchCart(sessionId: string): Promise<CartRecord> {
+  const { data } = await api.get<unknown>('/cart', { params: { session_id: sessionId } })
+  const cartData = parseApiRecord<Omit<CartRecord, 'items'>>(data, '/cart')
+  return { ...cartData, items: parseApiArrayField<CartItemRecord>(data, 'items', '/cart') }
+}
+
 function useServiceCatalog() {
   const [services, setServices] = useState<ServiceRecord[]>([])
   const [loading, setLoading] = useState(true)
@@ -369,9 +416,6 @@ function Header() {
   const [menuOpen, setMenuOpen] = useState(false)
   const location = useLocation()
   const navLinkClass = (path: string) => location.pathname === path ? 'active' : undefined
-  useEffect(() => {
-    setMenuOpen(false)
-  }, [location.pathname])
   return (
     <header className="nav">
       <Link className="brand" to="/" aria-label="EVEE Service Center home">
@@ -1595,21 +1639,23 @@ function ContactPage() {
    ============================================================ */
 function CartPage() {
   const navigate = useNavigate()
-  const [cart, setCart] = useState<CartRecord | null>(null)
+  const [sessionId] = useState(() => localStorage.getItem('evee_cart_session'))
+  const [cart, setCart] = useState<CartRecord | null>(() => sessionId ? null : { items: [], subtotal: '0.00' })
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  const sessionId = localStorage.getItem('evee_cart_session')
+  const [loading, setLoading] = useState(Boolean(sessionId))
   const loadCart = async () => {
-    if (!sessionId) { setCart({ items: [], subtotal: '0.00' }); setLoading(false); return }
-    try {
-      const { data } = await api.get<unknown>('/cart', { params: { session_id: sessionId } })
-      const cartData = parseApiRecord<Omit<CartRecord, 'items'>>(data, '/cart')
-      setCart({ ...cartData, items: parseApiArrayField<CartItemRecord>(data, 'items', '/cart') })
-    } catch (e: unknown) {
-      setError(apiErrorMessage(e, 'Unable to load cart.'))
-    } finally { setLoading(false) }
+    if (!sessionId) return
+    setCart(await fetchCart(sessionId))
   }
-  useEffect(() => { void loadCart() }, [])
+  useEffect(() => {
+    if (!sessionId) return
+    let active = true
+    fetchCart(sessionId)
+      .then(value => { if (active) setCart(value) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load cart.')) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [sessionId])
   const updateQuantity = async (id: number, quantity: number) => {
     if (!sessionId) return
     setError('')
@@ -1706,6 +1752,7 @@ function CheckoutPage() {
 }
 
 function CustomerAccountPage() {
+  const [token] = useState(() => localStorage.getItem('evee_token'))
   const [profile, setProfile] = useState<CustomerProfile | null>(null)
   const [orders, setOrders] = useState<CustomerOrderRecord[]>([])
   const [notifications, setNotifications] = useState<NotificationRecord[]>([])
@@ -1713,8 +1760,7 @@ function CustomerAccountPage() {
   const [securityMessage, setSecurityMessage] = useState('')
   const [profileMessage, setProfileMessage] = useState('')
   useEffect(() => {
-    const token = localStorage.getItem('evee_token')
-    if (!token) { setError('Please sign in to open your account.'); return }
+    if (!token) return
     const config = { headers: { Authorization: `Bearer ${token}` } }
     Promise.all([
       api.get<unknown>('/customer/profile', config)
@@ -1727,7 +1773,7 @@ function CustomerAccountPage() {
         .then(({ data }) => setNotifications(parseApiPage<NotificationRecord>(data, '/notifications').data))
         .catch((error: unknown) => setError(apiErrorMessage(error, 'Unable to load notifications.'))),
     ])
-  }, [])
+  }, [token])
   const changePassword = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setSecurityMessage('')
@@ -1766,6 +1812,7 @@ function CustomerAccountPage() {
   return <>
     <PageHeading eyebrow="MY EVEE" title="Customer account" copy="Manage your profile, orders and service activity." />
     <section className="section">
+      {!token && <p className="form-error" role="alert">Please sign in to open your account.</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       {profile && <div className="customer-summary"><strong>{profile.user.name}</strong><span>{profile.user.email}</span><span>{profile.user.phone || 'No phone added'}</span></div>}
       {profile && <form className="form-section track-form" onSubmit={updateProfile}><h2>Profile</h2><div className="form-grid"><label>Full name<input name="name" defaultValue={profile.user.name} required /></label><label>Phone<input name="phone" type="tel" defaultValue={profile.user.phone || ''} /></label></div>{profileMessage && <p className="form-success" role="status">{profileMessage}</p>}<button className="button" type="submit">Save profile</button></form>}
@@ -1786,16 +1833,16 @@ function CustomerAccountPage() {
 }
 
 function TechnicianPortalPage() {
+  const [token] = useState(() => localStorage.getItem('evee_token'))
   const [jobs, setJobs] = useState<TechnicianJobRecord[]>([])
   const [error, setError] = useState('')
   useEffect(() => {
-    const token = localStorage.getItem('evee_token')
-    if (!token) { setError('Please sign in as a technician.'); return }
+    if (!token) return
     api.get<unknown>('/technician/jobs', { headers: { Authorization: `Bearer ${token}` } })
       .then(({ data }) => setJobs(parseApiPage<TechnicianJobRecord>(data, '/technician/jobs').data))
       .catch((error: unknown) => setError(apiErrorMessage(error, 'Assigned jobs are unavailable for this account.')))
-  }, [])
-  return <><PageHeading eyebrow="TECHNICIAN PORTAL" title="Assigned service jobs" copy="Only appointments assigned to your technician account are displayed." /><section className="section">{error && <p className="form-error" role="alert">{error}</p>}<div className="customer-order-grid">{jobs.map(job => <article className="service-card" key={job.id}><span className="eyebrow">{job.reference}</span><h3>{job.scooter_model}</h3><p>{job.preferred_date} · {job.preferred_time}</p><p>Status: {job.status}</p></article>)}{jobs.length === 0 && !error && <div className="empty-state"><Wrench /><h2>No assigned jobs</h2></div>}</div></section></>
+  }, [token])
+  return <><PageHeading eyebrow="TECHNICIAN PORTAL" title="Assigned service jobs" copy="Only appointments assigned to your technician account are displayed." /><section className="section">{!token && <p className="form-error" role="alert">Please sign in as a technician.</p>}{error && <p className="form-error" role="alert">{error}</p>}<div className="customer-order-grid">{jobs.map(job => <article className="service-card" key={job.id}><span className="eyebrow">{job.reference}</span><h3>{job.scooter_model}</h3><p>{job.preferred_date} · {job.preferred_time}</p><p>Status: {job.status}</p></article>)}{jobs.length === 0 && !error && token && <div className="empty-state"><Wrench /><h2>No assigned jobs</h2></div>}</div></section></>
 }
 
 function OrderTrackingPage() {
@@ -1821,13 +1868,39 @@ function OrderTrackingPage() {
    ============================================================ */
 function LoginPage() {
   const [error, setError] = useState('')
-  const [mode, setMode] = useState<'login' | 'register'>('login')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [passwordVisible, setPasswordVisible] = useState(false)
+  const [searchParams] = useSearchParams()
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot' | 'reset'>(() => (
+    searchParams.get('mode') === 'reset' ? 'reset' : 'login'
+  ))
   const navigate = useNavigate()
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setError('')
+    setNotice('')
+    setBusy(true)
     const form = new FormData(event.currentTarget)
     try {
+      if (mode === 'forgot') {
+        const email = String(form.get('email') || '')
+        const { data } = await api.post<{ message: string }>('/auth/forgot-password', { email })
+        setNotice(data.message)
+        return
+      }
+      if (mode === 'reset') {
+        await api.post('/auth/reset-password', {
+          token: searchParams.get('token'),
+          email: searchParams.get('email') || form.get('email'),
+          password: form.get('password'),
+          password_confirmation: form.get('password_confirmation'),
+        })
+        setMode('login')
+        setNotice('Password reset. Sign in with your new password.')
+        navigate('/login', { replace: true })
+        return
+      }
       const endpoint = mode === 'login' ? '/auth/login' : '/auth/register'
       const payload = mode === 'login'
         ? { email: form.get('email'), password: form.get('password') }
@@ -1843,24 +1916,43 @@ function LoginPage() {
       const me = await api.get<unknown>('/auth/me', { headers: { Authorization: `Bearer ${credentials.token}` } })
       const user = parseApiRecord<{ role_name: string }>(me.data, '/auth/me')
       localStorage.setItem('evee_token', credentials.token)
-      navigate(user.role_name === 'admin' ? '/dashboard' : user.role_name === 'technician' ? '/technician' : '/account')
+      navigate(['super_admin', 'admin', 'sub_admin', 'manager', 'product_manager'].includes(user.role_name) ? '/dashboard' : user.role_name === 'technician' ? '/technician' : '/account')
     } catch (error: unknown) {
       setError(apiErrorMessage(error, mode === 'login' ? 'Login failed.' : 'Registration failed.'))
+    } finally {
+      setBusy(false)
     }
   }
+  const title = mode === 'login'
+    ? 'EVEE account access'
+    : mode === 'register'
+      ? 'Register for EVEE'
+      : mode === 'forgot'
+        ? 'Reset your password'
+        : 'Choose a new password'
+  const copy = mode === 'login'
+    ? 'Sign in to view the dashboard and the bookings linked to your account.'
+    : mode === 'register'
+      ? 'Create a customer account to track orders and service bookings.'
+      : mode === 'forgot'
+        ? 'If an account exists for that email, reset instructions will be sent.'
+        : 'Set a new password to regain access to your EVEE account.'
   return (
     <>
-      <PageHeading eyebrow={mode === 'login' ? 'SECURE LOGIN' : 'CREATE ACCOUNT'} title={mode === 'login' ? 'EVEE account access' : 'Register for EVEE'} copy={mode === 'login' ? 'Sign in to view the dashboard and the bookings linked to your account.' : 'Create a customer account to track orders and service bookings.'} />
-      <form className="form-section track-form" onSubmit={submit}>
+      <PageHeading eyebrow={mode === 'register' ? 'CREATE ACCOUNT' : 'SECURE ACCOUNT ACCESS'} title={title} copy={copy} />
+      <form className="form-section track-form" onSubmit={submit} aria-busy={busy}>
         <div className="form-grid">
           {mode === 'register' && <><label>Full name<input name="name" autoComplete="name" required /></label><label>Phone<input name="phone" type="tel" autoComplete="tel" required /></label></>}
-          <label>Email<input name="email" type="email" autoComplete="email" required /></label>
-          <label>Password<input name="password" type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required /></label>
-          {mode === 'register' && <label>Confirm password<input name="password_confirmation" type="password" autoComplete="new-password" required /></label>}
+          {mode !== 'reset' || !searchParams.get('email') ? <label>Email<input name="email" type="email" autoComplete="email" defaultValue={searchParams.get('email') || ''} required /></label> : null}
+          {(mode === 'login' || mode === 'register' || mode === 'reset') && <label>Password<span className="password-field"><input name="password" type={passwordVisible ? 'text' : 'password'} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required minLength={mode === 'reset' ? 8 : undefined} /><button type="button" aria-label={passwordVisible ? 'Hide password' : 'Show password'} onClick={() => setPasswordVisible(value => !value)}>{passwordVisible ? <EyeOff size={17} /> : <Eye size={17} />}</button></span></label>}
+          {(mode === 'register' || mode === 'reset') && <label>Confirm password<input name="password_confirmation" type="password" autoComplete="new-password" required /></label>}
         </div>
+        {notice && <p className="form-success" role="status">{notice}</p>}
         {error && <p className="form-error" role="alert">{error}</p>}
-        <button className="button" type="submit">{mode === 'login' ? 'Sign in' : 'Create account'}</button>
-        <button type="button" className="button button-outline" onClick={() => { setError(''); setMode(current => current === 'login' ? 'register' : 'login') }}>{mode === 'login' ? 'Create an account' : 'Back to sign in'}</button>
+        <button className="button" type="submit" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : mode === 'register' ? 'Create account' : mode === 'forgot' ? 'Send reset link' : 'Reset password'}</button>
+        {mode === 'login' && <button type="button" className="text-link" onClick={() => { setError(''); setNotice(''); setMode('forgot') }}>Forgot password?</button>}
+        {mode === 'login' && <button type="button" className="button button-outline" onClick={() => { setError(''); setNotice(''); setMode('register') }}>Create an account</button>}
+        {mode !== 'login' && <button type="button" className="button button-outline" onClick={() => { setError(''); setNotice(''); setMode('login') }}>Back to sign in</button>}
       </form>
     </>
   )
@@ -2099,10 +2191,70 @@ function SiteMediaManager() {
   )
 }
 
+function EveeCardArtwork({ detailsVisible }: { detailsVisible: boolean }) {
+  const membershipNumber = 'EVEE 2048 8840'
+  const maskedNumber = '•••• •••• 8840'
+  const contourRadii = Array.from({ length: 18 }, (_, index) => 72 + index * 24)
+
+  return (
+    <span className="evee-card-artwork">
+      <svg aria-hidden="true" viewBox="0 0 640 404" className="evee-card-contours">
+        {contourRadii.map(radius => (
+          <circle key={radius} cx="-20" cy="-28" r={radius} fill="none" stroke="currentColor" strokeOpacity={0.32 - (radius - 72) * 0.00018} strokeWidth="1.5" />
+        ))}
+      </svg>
+      <span className="evee-card-art-glow" />
+      <span className="evee-card-art-copy">
+        <span>EVEE ADMIN</span>
+        <DigitSwap
+          value={detailsVisible ? membershipNumber : maskedNumber}
+          animationKey={detailsVisible ? 'revealed' : 'masked'}
+          direction={detailsVisible ? 'up' : 'down'}
+          suffixLength={4}
+          glyphClassName={detailsVisible ? 'evee-card-number evee-card-number-visible' : 'evee-card-number'}
+          suffixClassName="evee-card-number-suffix"
+          className="evee-card-number-row"
+        />
+      </span>
+      <span className="evee-card-chip"><i /><i /><i /><i /></span>
+      <span className="evee-card-brand">EVEE <i /></span>
+      <span className="evee-card-validity">
+        <span><small>VALIDITY</small><strong>12/29</strong></span>
+        <span><small>CODE</small><DigitSwap value={detailsVisible ? '884' : '•••'} animationKey={detailsVisible ? 'revealed-code' : 'masked-code'} direction={detailsVisible ? 'up' : 'down'} className="evee-card-code" /></span>
+      </span>
+    </span>
+  )
+}
+
 /* ============================================================
    DASHBOARD PAGE
    ============================================================ */
 function DashboardPage() {
+  const navigate = useNavigate()
+  const { section } = useParams()
+  const viewBySlug: Record<string, string> = {
+    overview: 'Overview',
+    bookings: 'Bookings',
+    profile: 'Profile',
+    activity: 'Activity',
+    products: 'Products',
+    categories: 'Categories',
+    services: 'Services',
+    quotations: 'Quotations',
+    users: 'Users',
+    settings: 'Settings',
+    sales: 'Sales',
+    purchases: 'Purchases',
+    expenses: 'Expenses',
+    invoices: 'Invoices',
+    payments: 'Payments',
+    reports: 'Reports',
+    customers: 'Customers',
+    inventory: 'Inventory',
+    technicians: 'Technicians',
+    'website-media': 'Website media',
+    'website-pages': 'Website pages',
+  }
   const [hasToken] = useState(() => Boolean(localStorage.getItem('evee_token')))
   const [stats, setStats] = useState<DashboardStats | null>(null)
   const [statsError, setStatsError] = useState('')
@@ -2115,9 +2267,20 @@ function DashboardPage() {
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([])
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([])
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([])
+  const [products, setProducts] = useState<AdminModuleRecord[]>([])
+  const [categories, setCategories] = useState<AdminModuleRecord[]>([])
+  const [services, setServices] = useState<AdminModuleRecord[]>([])
+  const [quotations, setQuotations] = useState<AdminModuleRecord[]>([])
+  const [users, setUsers] = useState<AdminModuleRecord[]>([])
+  const [settings, setSettings] = useState<AdminModuleRecord[]>([])
   const [salesReport, setSalesReport] = useState<SalesReport | null>(null)
+  const [adminProfile, setAdminProfile] = useState<AdminProfileRecord | null>(null)
+  const [activities, setActivities] = useState<ActivityRecord[]>([])
+  const [eveeCardOpen, setEveeCardOpen] = useState(false)
+  const [eveeCardDetails, setEveeCardDetails] = useState(false)
+  const [eveeCardMenuOpen, setEveeCardMenuOpen] = useState(false)
   const [loading, setLoading] = useState(hasToken)
-  const [activeView, setActiveView] = useState('Overview')
+  const activeView = section ? viewBySlug[section] || 'Overview' : 'Overview'
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [period, setPeriod] = useState<'today' | 'week' | 'month'>('today')
@@ -2158,12 +2321,49 @@ function DashboardPage() {
     const salesReportRequest = api.get<unknown>('/admin/reports/sales', config)
       .then(({ data }) => { if (active) setSalesReport(parseApiRecord<SalesReport>(data, '/admin/reports/sales')) })
       .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load the sales report.')) })
-    Promise.all([statsRequest, bookingsRequest, customersRequest, inventoryRequest, techniciansRequest, salesRequest, purchasesRequest, expensesRequest, invoicesRequest, salesReportRequest]).finally(() => { if (active) setLoading(false) })
+    const productRequest = api.get<unknown>('/admin/products', config)
+      .then(({ data }) => { if (active) setProducts(parseApiPage<AdminModuleRecord>(data, '/admin/products').data) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load admin products.')) })
+    const categoryRequest = api.get<unknown>('/admin/categories', config)
+      .then(({ data }) => { if (active) setCategories(parseApiPage<AdminModuleRecord>(data, '/admin/categories').data) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load admin categories.')) })
+    const serviceRequest = api.get<unknown>('/admin/services', config)
+      .then(({ data }) => { if (active) setServices(parseApiPage<AdminModuleRecord>(data, '/admin/services').data) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load admin services.')) })
+    const quotationRequest = api.get<unknown>('/admin/quotations', config)
+      .then(({ data }) => { if (active) setQuotations(parseApiPage<AdminModuleRecord>(data, '/admin/quotations').data) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load admin quotations.')) })
+    const userRequest = api.get<unknown>('/admin/users', config)
+      .then(({ data }) => { if (active) setUsers(parseApiPage<AdminModuleRecord>(data, '/admin/users').data) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load admin users.')) })
+    const settingsRequest = api.get<unknown>('/admin/settings', config)
+      .then(({ data }) => { if (active) setSettings(parseApiArray<AdminModuleRecord>(data, '/admin/settings')) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load business settings.')) })
+    const profileRequest = api.get<unknown>('/admin/profile', config)
+      .then(({ data }) => { if (active) setAdminProfile(parseApiRecord<AdminProfileRecord>(data, '/admin/profile')) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load admin profile.')) })
+    const activityRequest = api.get<unknown>('/admin/activity', config)
+      .then(({ data }) => { if (active) setActivities(parseApiPage<ActivityRecord>(data, '/admin/activity').data) })
+      .catch((error: unknown) => { if (active) setError(apiErrorMessage(error, 'Unable to load administrator activity.')) })
+    Promise.all([
+      statsRequest, bookingsRequest, customersRequest, inventoryRequest, techniciansRequest,
+      salesRequest, purchasesRequest, expensesRequest, invoicesRequest, salesReportRequest,
+      productRequest, categoryRequest, serviceRequest, quotationRequest, userRequest, settingsRequest,
+      profileRequest, activityRequest,
+    ]).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [])
   const navItems = [
     { label: 'Overview', icon: LayoutDashboard },
     { label: 'Bookings', icon: CalendarDays },
+    { label: 'Profile', icon: Users },
+    { label: 'Activity', icon: ClipboardCheck },
+    { label: 'Products', icon: Package },
+    { label: 'Categories', icon: Box },
+    { label: 'Services', icon: Wrench },
+    { label: 'Quotations', icon: ClipboardCheck },
+    { label: 'Users', icon: Users },
+    { label: 'Settings', icon: Gauge },
     { label: 'Sales', icon: CircleDollarSign },
     { label: 'Purchases', icon: Package },
     { label: 'Expenses', icon: Download },
@@ -2173,6 +2373,7 @@ function DashboardPage() {
     { label: 'Customers', icon: Users },
     { label: 'Inventory', icon: Package },
     { label: 'Technicians', icon: ClipboardCheck },
+    { label: 'Website pages', icon: LayoutDashboard },
     { label: 'Website media', icon: Package },
   ]
   const metricCards = [
@@ -2215,22 +2416,51 @@ function DashboardPage() {
     anchor.click()
     URL.revokeObjectURL(url)
   }
-  const exportERP = async (type: 'sales' | 'purchases' | 'expenses' | 'invoices', format: 'csv' | 'pdf' | 'xlsx') => {
+  const logout = async () => {
     const token = localStorage.getItem('evee_token')
     try {
-      const response = await api.get('/admin/reports/export', {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        params: { type, format },
-        responseType: 'blob',
-      })
-      const url = URL.createObjectURL(response.data)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = `evee-${type}-${new Date().toISOString().slice(0, 10)}.${format}`
-      anchor.click()
-      URL.revokeObjectURL(url)
+      if (token) await api.post('/auth/logout', {}, { headers: { Authorization: `Bearer ${token}` } })
     } catch {
-      setError('Unable to export the requested report.')
+      // Local session cleanup still occurs even if the server revocation request fails.
+    } finally {
+      localStorage.removeItem('evee_token')
+      navigate('/login', { replace: true })
+    }
+  }
+  const saveAdminProfile = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setError('')
+    const form = new FormData(event.currentTarget)
+    const token = localStorage.getItem('evee_token')
+    try {
+      const response = await api.put<unknown>('/admin/profile', {
+        name: form.get('name'),
+        phone: form.get('phone') || null,
+      }, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+      setAdminProfile(current => current ? {
+        ...current,
+        name: parseApiRecord<AdminProfileRecord>(response.data, '/admin/profile').name,
+        phone: parseApiRecord<AdminProfileRecord>(response.data, '/admin/profile').phone,
+      } : current)
+    } catch (caught) {
+      setError(apiErrorMessage(caught, 'Unable to save administrator profile.'))
+    }
+  }
+  const changeAdminPassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setError('')
+    const form = new FormData(event.currentTarget)
+    const token = localStorage.getItem('evee_token')
+    try {
+      await api.put('/customer/password', {
+        current_password: form.get('current_password'),
+        password: form.get('password'),
+        password_confirmation: form.get('password_confirmation'),
+      }, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+      localStorage.removeItem('evee_token')
+      navigate('/login', { replace: true })
+    } catch (caught) {
+      setError(apiErrorMessage(caught, 'Unable to change administrator password.'))
     }
   }
   return (
@@ -2242,7 +2472,10 @@ function DashboardPage() {
         </Link>
         <nav className="glass-nav" aria-label="Admin navigation">
           {navItems.map(({ label, icon: Icon }) => (
-            <button key={label} aria-label={label} className={activeView === label ? 'active' : ''} onClick={() => setActiveView(label)}>
+            <button key={label} aria-label={label} className={activeView === label ? 'active' : ''} onClick={() => {
+              const slug = Object.entries(viewBySlug).find(([, view]) => view === label)?.[0] || 'overview'
+              navigate(slug === 'overview' ? '/dashboard' : `/dashboard/${slug}`)
+            }}>
               <Icon size={18} /><span>{label}</span>
             </button>
           ))}
@@ -2258,13 +2491,54 @@ function DashboardPage() {
           </div>
           <label className="glass-search"><Search size={16} /><input aria-label="Search bookings" placeholder="Search bookings…" value={searchTerm} onChange={event => setSearchTerm(event.target.value)} /></label>
           <div className="glass-actions">
-            <Link to="/" className="glass-avatar" aria-label="Open public website">EV</Link>
+            <button type="button" className="glass-avatar" aria-label="Open administrator profile" onClick={() => navigate('/dashboard/profile')}>{adminProfile?.name?.slice(0, 2).toUpperCase() || 'EV'}</button>
+            <button type="button" className="secondary-button" onClick={() => void logout()}>Logout</button>
           </div>
         </header>
 
         {(error || statsError || !hasToken) && <div className="glass-alert" role="alert">{error || statsError || 'Please sign in to open the dashboard.'}</div>}
 
-        <div className="glass-toolbar">
+        {activeView === 'Overview' && (
+          <motion.section
+            className="evee-card-folder-section"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.32, ease: 'easeOut' }}
+          >
+            <div className="evee-card-folder-heading">
+              <div><span>EVEE WORKSPACE</span><h2>Administrator identity</h2></div>
+              <span className="evee-card-folder-status"><i /> Systems active</span>
+            </div>
+            <div className="evee-card-folder-stage">
+              <CardFolder
+                title={adminProfile?.name || 'EVEE Admin'}
+                cardNumber="EVEE20488840"
+                expiry="12/29"
+                cvv="884"
+                open={eveeCardOpen}
+                onOpenChange={setEveeCardOpen}
+                detailsVisible={eveeCardDetails}
+                onDetailsVisibleChange={setEveeCardDetails}
+                onClick={() => setEveeCardMenuOpen(false)}
+                onAction={() => setEveeCardMenuOpen(current => !current)}
+                ariaLabel="EVEE administrator membership folder"
+                actionLabel="Open EVEE administrator actions"
+                card={<EveeCardArtwork detailsVisible={eveeCardDetails} />}
+                className="evee-card-folder"
+                cardClassName="evee-card-folder-card"
+              />
+              {eveeCardMenuOpen && (
+                <div className="evee-card-action-menu" role="menu">
+                  <button type="button" role="menuitem" onClick={() => { navigate('/dashboard/profile'); setEveeCardMenuOpen(false) }}>Open profile</button>
+                  <button type="button" role="menuitem" onClick={() => { navigate('/dashboard/activity'); setEveeCardMenuOpen(false) }}>View activity</button>
+                  <button type="button" role="menuitem" onClick={() => { navigate('/dashboard/users'); setEveeCardMenuOpen(false) }}>Manage users</button>
+                </div>
+              )}
+            </div>
+          </motion.section>
+        )}
+
+        {activeView === 'Overview' && (<div className="glass-toolbar">
           <div className="glass-period">
             {(['today', 'week', 'month'] as const).map(value => <button key={value} className={period === value ? 'active' : ''} aria-pressed={period === value} onClick={() => setPeriod(value)}>{value[0].toUpperCase() + value.slice(1)}</button>)}
           </div>
@@ -2276,19 +2550,16 @@ function DashboardPage() {
           <button
             className="glass-export"
             onClick={() => {
-              if (activeView === 'Sales') void exportERP('sales', exportFormat)
-              else if (activeView === 'Purchases') void exportERP('purchases', exportFormat)
-              else if (activeView === 'Expenses') void exportERP('expenses', exportFormat)
-              else if (activeView === 'Invoices') void exportERP('invoices', exportFormat)
-              else exportBookings()
+              exportBookings()
             }}
-            disabled={activeView === 'Website media' || ((activeView === 'Overview' || activeView === 'Bookings') && filteredBookings.length === 0)}
+            disabled={filteredBookings.length === 0}
           >
             <Download size={15} /> Export report
           </button>
-        </div>
+        </div>)}
 
-        <div className="glass-metrics">
+        {activeView === 'Overview' && (
+        <><div className="glass-metrics">
           {metricCards.map(({ label, value, icon: Icon, trend, tone }) => (
             <motion.article className={`glass-metric ${tone}`} key={label} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
               <div className="glass-metric-head"><span>{label}</span><span className="glass-metric-icon"><Icon size={16} /></span></div>
@@ -2316,7 +2587,8 @@ function DashboardPage() {
               <div><span>Low-stock items</span><strong>{stats?.low_stock_products ?? '—'}</strong></div>
             </div>
           </article>
-        </div>
+        </div></>
+        )}
 
         <article className="glass-panel glass-table">
           <div className="glass-panel-head"><div><h2>{activeView === 'Overview' ? 'Recent bookings' : activeView}</h2><p>{activeView === 'Overview' || activeView === 'Bookings' ? `${filteredBookings.length} bookings match the selected filters` : `${activeView} records loaded from the EVEE database`}</p></div>
@@ -2334,8 +2606,87 @@ function DashboardPage() {
             </select>}
           </div>
           {loading ? <div className="glass-empty" role="status">Loading dashboard…</div> : activeView !== 'Overview' && activeView !== 'Bookings' ? (
-            activeView === 'Website media' ? (
+            activeView === 'Website pages' ? (
+              <div className="website-pages-grid">
+                {[
+                  ['Homepage', '/', 'Hero, services, catalog, savings and homepage sections'],
+                  ['Vehicles', '/vehicles', 'Catalog listing and vehicle detail routes'],
+                  ['Services', '/services', 'Public service catalogue'],
+                  ['Parts', '/parts', 'Parts catalogue and search'],
+                  ['Booking', '/booking', 'Customer appointment workflow'],
+                  ['Track', '/track', 'Service and order tracking'],
+                  ['Contact', '/contact', 'Business contact and inquiries'],
+                  ['Account', '/account', 'Customer profile and account security'],
+                  ['Cart', '/cart', 'Shopping cart'],
+                  ['Checkout', '/checkout', 'Checkout and order creation'],
+                ].map(([label, path, description]) => (
+                  <Link key={path} className="website-page-card" to={path}>
+                    <span className="record-icon"><LayoutDashboard size={16} /></span>
+                    <div><strong>{label}</strong><p>{description}</p><small>{path}</small></div>
+                    <ArrowRight size={16} />
+                  </Link>
+                ))}
+              </div>
+            ) : activeView === 'Website media' ? (
               <SiteMediaManager />
+            ) : activeView === 'Products' ? (
+              <AdminResourcePage kind="products" title="Products" description="Manage vehicle inventory, pricing and availability." />
+            ) : activeView === 'Categories' ? (
+              <AdminResourcePage kind="categories" title="Categories" description="Organize the EVEE product catalog." />
+            ) : activeView === 'Services' ? (
+              <AdminResourcePage kind="services" title="Services" description="Manage service offerings, pricing and duration." />
+            ) : activeView === 'Quotations' ? (
+              <AdminResourcePage kind="quotations" title="Quotations" description="Create quotations with server-calculated totals and status." />
+            ) : activeView === 'Users' ? (
+              <AdminResourcePage kind="users" title="Users" description="Create staff accounts and manage account roles and status." />
+            ) : activeView === 'Settings' ? (
+              <AdminResourcePage kind="settings" title="Settings" description="Manage approved business and website configuration." />
+            ) : activeView === 'Inventory' ? (
+              <AdminResourcePage kind="inventory" title="Inventory" description="Review stock levels and create protected adjustments." />
+            ) : activeView === 'Profile' ? (
+              adminProfile ? (
+                <div className="admin-profile-layout">
+                  <article className="glass-panel admin-profile-card">
+                    <div className="admin-profile-summary">
+                      <span className="glass-avatar">{adminProfile.name.slice(0, 2).toUpperCase()}</span>
+                      <div><strong>{adminProfile.name}</strong><span>{adminProfile.email}</span><small>{adminProfile.role_name.replaceAll('_', ' ')}</small></div>
+                    </div>
+                    <div className="snapshot-stats">
+                      <div><span>Active sessions</span><strong>{adminProfile.active_sessions}</strong></div>
+                      <div><span>Account status</span><strong>{adminProfile.active ? 'Active' : 'Inactive'}</strong></div>
+                    </div>
+                    <form className="admin-profile-form" onSubmit={saveAdminProfile}>
+                      <label><span>Full name</span><input name="name" defaultValue={adminProfile.name} required /></label>
+                      <label><span>Phone</span><input name="phone" type="tel" defaultValue={adminProfile.phone || ''} /></label>
+                      <button type="submit" className="primary-button">Save profile</button>
+                    </form>
+                  </article>
+                  <article className="glass-panel admin-security-card">
+                    <h2>Account security</h2>
+                    <p>Changing the password revokes active sessions.</p>
+                    <form className="admin-profile-form" onSubmit={changeAdminPassword}>
+                      <label><span>Current password</span><input name="current_password" type="password" required /></label>
+                      <label><span>New password</span><input name="password" type="password" minLength={12} required /></label>
+                      <label><span>Confirm new password</span><input name="password_confirmation" type="password" minLength={12} required /></label>
+                      <button type="submit" className="primary-button">Change password</button>
+                    </form>
+                  </article>
+                </div>
+              ) : <div className="glass-empty"><Users size={24} /><strong>Profile unavailable</strong><span>Unable to load the administrator profile.</span></div>
+            ) : activeView === 'Activity' ? (
+              activities.length ? (
+                <div className="glass-records">
+                  {activities.map(activity => (
+                    <div className="glass-record" key={activity.id}>
+                      <span className="record-icon"><ClipboardCheck size={15} /></span>
+                      <strong>{activity.action.replaceAll('_', ' ')}</strong>
+                      <span>{activity.user_name || activity.user_email || 'System'}</span>
+                      <span>{activity.subject_type || 'activity'}{activity.subject_id ? ` #${activity.subject_id}` : ''}</span>
+                      <span>{new Date(activity.created_at).toLocaleString()}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : <div className="glass-empty"><ClipboardCheck size={24} /><strong>No administrator activity</strong><span>Login and account events will appear here.</span></div>
             ) : activeView === 'Sales' ? (
               sales.length ? <div className="glass-records">{sales.map(sale => (
                 <div className="glass-record" key={sale.id}><span className="record-icon"><CircleDollarSign size={15} /></span><strong>{sale.reference}</strong><span>{sale.customer_name}</span><strong>PKR {Number(sale.total).toLocaleString('en-PK')}</strong><span className={`status status-${sale.payment_status.replaceAll('_', '-')}`}>{sale.payment_status.replaceAll('_', ' ')}</span></div>
@@ -2385,6 +2736,54 @@ function DashboardPage() {
                   ))}
                 </div>
               ) : <div className="glass-empty"><ClipboardCheck size={24} /><strong>No technicians found</strong><span>Technician profiles will appear here when assigned.</span></div>
+            ) : activeView === 'Products' ? (
+              products.length ? (
+                <div className="glass-records">
+                  {products.map(product => (
+                    <div className="glass-record" key={product.id}><span className="record-icon"><Package size={15} /></span><strong>{product.name}</strong><span>{product.sku || 'No SKU'}</span><strong>PKR {Number(product.price || 0).toLocaleString('en-PK')}</strong><span className={product.active ? 'status status-completed' : 'status status-cancelled'}>{product.active ? 'Active' : 'Inactive'}</span></div>
+                  ))}
+                </div>
+              ) : <div className="glass-empty"><Package size={24} /><strong>No products found</strong><span>Create approved catalog records through the admin API or import workflow.</span></div>
+            ) : activeView === 'Categories' ? (
+              categories.length ? (
+                <div className="glass-records">
+                  {categories.map(category => (
+                    <div className="glass-record" key={category.id}><span className="record-icon"><Box size={15} /></span><strong>{category.name}</strong><span className={category.active ? 'status status-completed' : 'status status-cancelled'}>{category.active ? 'Active' : 'Inactive'}</span></div>
+                  ))}
+                </div>
+              ) : <div className="glass-empty"><Box size={24} /><strong>No categories found</strong><span>Create approved categories before importing products.</span></div>
+            ) : activeView === 'Services' ? (
+              services.length ? (
+                <div className="glass-records">
+                  {services.map(service => (
+                    <div className="glass-record" key={service.id}><span className="record-icon"><Wrench size={15} /></span><strong>{service.name}</strong><strong>{service.price === null || service.price === undefined ? 'Price on request' : `PKR ${Number(service.price).toLocaleString('en-PK')}`}</strong><span className={service.active ? 'status status-completed' : 'status status-cancelled'}>{service.active ? 'Active' : 'Inactive'}</span></div>
+                  ))}
+                </div>
+              ) : <div className="glass-empty"><Wrench size={24} /><strong>No services found</strong><span>Approved services will appear here.</span></div>
+            ) : activeView === 'Quotations' ? (
+              quotations.length ? (
+                <div className="glass-records">
+                  {quotations.map(quotation => (
+                    <div className="glass-record" key={quotation.id}><span className="record-icon"><ClipboardCheck size={15} /></span><strong>{quotation.reference}</strong><span>{quotation.name || 'Customer'}</span><span className={`status status-${quotation.status?.replaceAll('_', '-') || 'pending'}`}>{quotation.status || 'draft'}</span></div>
+                  ))}
+                </div>
+              ) : <div className="glass-empty"><ClipboardCheck size={24} /><strong>No quotations found</strong><span>Quotation records will appear here when created.</span></div>
+            ) : activeView === 'Users' ? (
+              users.length ? (
+                <div className="glass-records">
+                  {users.map(user => (
+                    <div className="glass-record" key={user.id}><span className="record-icon"><Users size={15} /></span><strong>{user.name}</strong><span>{user.email}</span><span>{user.role_name || 'No role'}</span><span className={user.active ? 'status status-completed' : 'status status-cancelled'}>{user.active ? 'Active' : 'Inactive'}</span></div>
+                  ))}
+                </div>
+              ) : <div className="glass-empty"><Users size={24} /><strong>No users found</strong><span>User accounts will appear here.</span></div>
+            ) : activeView === 'Settings' ? (
+              settings.length ? (
+                <div className="glass-records">
+                  {settings.map(setting => (
+                    <div className="glass-record" key={setting.key}><span className="record-icon"><Gauge size={15} /></span><strong>{setting.key}</strong><span>{setting.value || 'Not set'}</span></div>
+                  ))}
+                </div>
+              ) : <div className="glass-empty"><Gauge size={24} /><strong>Business settings unavailable</strong><span>No editable settings are configured.</span></div>
             ) : <div className="glass-empty"><Box size={24} /><strong>{activeView}</strong><span>Select a connected workspace view.</span></div>) : filteredBookings.length ? (
             <div className="glass-records">
               {filteredBookings.slice(0, 7).map(row => (
@@ -2422,7 +2821,8 @@ function NotFoundPage() {
 
 function AppShell() {
   const location = useLocation()
-  const isDashboard = location.pathname === '/dashboard'
+  const navigate = useNavigate()
+  const isDashboard = location.pathname === '/dashboard' || location.pathname.startsWith('/dashboard/')
 
   useEffect(() => {
     if (!location.hash) {
@@ -2440,9 +2840,17 @@ function AppShell() {
     return () => window.cancelAnimationFrame(frame)
   }, [location.hash, location.pathname])
 
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      if (location.pathname !== '/login') navigate('/login', { replace: true })
+    }
+    window.addEventListener('evee:session-expired', handleSessionExpired)
+    return () => window.removeEventListener('evee:session-expired', handleSessionExpired)
+  }, [location.pathname, navigate])
+
   return (
     <div className={isDashboard ? 'site-shell dashboard-shell' : location.pathname === '/' ? 'site-shell home-shell' : 'site-shell'}>
-      {!isDashboard && <Header />}
+      {!isDashboard && <Header key={location.pathname} />}
       {!isDashboard && <EveeSideNav />}
       {!isDashboard && apiConfigurationError && <div className="api-config-alert" role="alert">{apiConfigurationError}</div>}
       <Routes>
@@ -2462,6 +2870,7 @@ function AppShell() {
         <Route path="/contact" element={<ContactPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/dashboard/:section" element={<DashboardPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
       {!isDashboard && (

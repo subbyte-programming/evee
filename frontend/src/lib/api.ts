@@ -171,6 +171,16 @@ api.interceptors.response.use(response => {
     }
   }
   return response
+}, error => {
+  if (
+    axios.isAxiosError(error)
+    && error.response?.status === 401
+    && error.config?.headers?.Authorization
+  ) {
+    localStorage.removeItem('evee_token')
+    window.dispatchEvent(new Event('evee:session-expired'))
+  }
+  return Promise.reject(error)
 })
 
 export default api

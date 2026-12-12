@@ -2,10 +2,10 @@
 
 namespace Database\Seeders;
 
-use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 class EveeSeeder extends Seeder
 {
@@ -14,25 +14,31 @@ class EveeSeeder extends Seeder
      */
     public function run(): void
     {
-        foreach (['admin', 'customer', 'technician'] as $role) {
-            DB::table('roles')->updateOrInsert(['name' => $role], [
-                'name' => $role,
+        foreach (['super_admin', 'admin', 'sub_admin', 'manager', 'product_manager', 'customer', 'technician'] as $role) {
+            if (! DB::table('roles')->where('name', $role)->exists()) {
+                DB::table('roles')->insert([
+                    'name' => $role,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        }
+
+        $adminEmail = env('SEED_ADMIN_EMAIL');
+        $adminPassword = env('SEED_ADMIN_PASSWORD');
+        if (! app()->environment('production') && $adminEmail && $adminPassword) {
+            $adminRole = DB::table('roles')->where('name', 'admin')->value('id');
+            DB::table('users')->updateOrInsert(['email' => $adminEmail], [
+                'name' => 'EVEE Administrator',
+                'email' => $adminEmail,
+                'phone' => env('SEED_ADMIN_PHONE'),
+                'role_id' => $adminRole,
+                'password' => Hash::make($adminPassword),
+                'email_verified_at' => now(),
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
         }
-
-        $adminRole = DB::table('roles')->where('name', 'admin')->value('id');
-        DB::table('users')->updateOrInsert(['email' => env('SEED_ADMIN_EMAIL', 'admin@evee.local')], [
-            'name' => 'EVEE Administrator',
-            'email' => env('SEED_ADMIN_EMAIL', 'admin@evee.local'),
-            'phone' => env('SEED_ADMIN_PHONE', '03190000000'),
-            'role_id' => $adminRole,
-            'password' => Hash::make(env('SEED_ADMIN_PASSWORD', 'ChangeMe123!')),
-            'email_verified_at' => now(),
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
 
         $categoryId = DB::table('service_categories')->updateOrInsert([
             'slug' => 'scooter-care',
@@ -78,7 +84,7 @@ class EveeSeeder extends Seeder
         ] as $categoryName) {
             DB::table('expense_categories')->updateOrInsert(['name' => $categoryName], [
                 'name' => $categoryName,
-                'slug' => \Illuminate\Support\Str::slug($categoryName),
+                'slug' => Str::slug($categoryName),
                 'active' => true,
                 'created_at' => now(),
                 'updated_at' => now(),

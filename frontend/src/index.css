@@ -408,6 +408,24 @@ footer {
   box-shadow: 0 0 0 3px rgba(25, 201, 0, 0.1);
   outline: none;
 }
+.password-field { display: flex; position: relative; }
+.password-field input { padding-right: 52px; }
+.password-field button {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  min-width: 40px;
+  min-height: 40px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #69756a;
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+.password-field button:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
 .form-grid textarea { min-height: 110px; resize: vertical; }
 .form-grid .full, .full { grid-column: 1 / -1; }
 .form-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
@@ -569,7 +587,7 @@ footer {
 .glass-brand { display: flex; align-items: center; gap: 10px; padding: 5px 8px 22px; }
 .glass-brand strong { display: block; font-size: 17px; letter-spacing: 2px; color: var(--gd-ink); }
 .glass-brand small { display: block; margin-top: 4px; color: var(--gd-muted); font-size: 8px; letter-spacing: 1.5px; }
-.glass-nav { display: flex; flex-direction: column; gap: 5px; }
+.glass-nav { min-height:0; display:flex; flex-direction:column; gap:5px; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; padding-right:2px; }
 .glass-nav button, .glass-nav-bottom {
   min-height: 48px;
   border: 0;
@@ -589,6 +607,76 @@ footer {
 .glass-nav button:hover, .glass-nav-bottom:hover { background: var(--mint); color: var(--gd-ink); }
 .glass-nav button.active { background: var(--green); color: var(--white); box-shadow: 0 10px 24px rgba(25, 201, 0, 0.22); }
 .glass-nav-bottom { margin-top: auto; }
+.evee-admin-hero {
+  position: relative;
+  min-height: 238px;
+  display: grid;
+  grid-template-columns: 1.12fr .88fr;
+  overflow: hidden;
+  margin: 14px 0 12px;
+  border: 1px solid rgba(156, 201, 181, .16);
+  border-radius: 22px;
+  background:
+    linear-gradient(90deg, rgba(8, 18, 24, .96) 0%, rgba(8, 18, 24, .78) 50%, rgba(8, 18, 24, .42) 100%),
+    url('/images/evee-service-banner.jpeg') center 58% / cover no-repeat,
+    #0b1419;
+  box-shadow: 0 20px 54px rgba(5, 18, 24, .22);
+  color: #f5fbf8;
+}
+.evee-admin-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 78% 18%, rgba(64, 224, 197, .15), transparent 22%);
+}
+.evee-admin-hero-copy { position: relative; z-index: 2; display: flex; flex-direction: column; justify-content: center; padding: 34px 38px; }
+.evee-admin-hero-kicker { color: #67dfc2; font-size: 9px; font-weight: 900; letter-spacing: 2.4px; }
+.evee-admin-hero h2 { margin: 9px 0 7px; max-width: 520px; font-size: clamp(28px,3vw,43px); line-height: 1; letter-spacing: -2px; }
+.evee-admin-hero p { max-width: 520px; margin: 0; color: rgba(235, 246, 242, .68); font-size: 12px; line-height: 1.7; }
+.evee-admin-hero-status { display: flex; align-items: center; gap: 18px; margin-top: 22px; }
+.evee-admin-hero-status span { display:flex; align-items:center; gap:8px; color:rgba(235,246,242,.82); font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:.8px; }
+.evee-admin-hero-status span i { width:7px; height:7px; border-radius:50%; background:#53d6b2; box-shadow:0 0 18px #53d6b2; }
+.evee-admin-hero-status button { display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:8px 12px; border:1px solid rgba(151,220,199,.24); border-radius:999px; background:rgba(255,255,255,.06); color:#f5fbf8; font-size:10px; font-weight:800; cursor:pointer; }
+.evee-admin-hero-art { position: relative; z-index: 2; min-height: 238px; perspective: 800px; }
+.evee-admin-orbit { position:absolute; border:1px solid rgba(103,223,194,.18); border-radius:50%; transform:rotate(-18deg); }
+.orbit-one { width:260px; height:260px; right:-48px; top:-78px; }
+.orbit-two { width:190px; height:190px; right:-8px; top:-38px; }
+.evee-admin-card { position:absolute; right:38px; bottom:28px; width:min(280px,78%); min-height:118px; display:flex; flex-direction:column; justify-content:flex-end; padding:18px; border:1px solid rgba(255,255,255,.16); border-radius:16px; background:linear-gradient(145deg,rgba(37,51,56,.94),rgba(10,20,24,.92)); box-shadow:0 24px 48px rgba(0,0,0,.32); transform:rotateY(-8deg) rotateZ(-2deg); backdrop-filter:blur(12px); }
+.evee-admin-card span { position:absolute; top:15px; color:#67dfc2; font-size:8px; font-weight:900; letter-spacing:1.7px; }
+.evee-admin-card strong { font-size:15px; }
+.evee-admin-card small { margin-top:4px; color:rgba(235,246,242,.58); font-size:9px; text-transform:uppercase; letter-spacing:1px; }
+@media (max-width:760px) {
+  .evee-admin-hero { grid-template-columns:1fr; min-height:220px; }
+  .evee-admin-hero-copy { padding:26px 22px; }
+  .evee-admin-hero-art { display:none; }
+  .evee-admin-hero h2 { font-size:30px; }
+}
+.dashboard-shell { background:#091114; }
+.glass-dashboard {
+  --gd-ink:#edf6f3;
+  --gd-muted:#8da39d;
+  --gd-line:rgba(181,210,201,.12);
+  --gd-glass:rgba(14,27,31,.94);
+  background:
+    radial-gradient(circle at 82% 10%,rgba(75,210,185,.10),transparent 24%),
+    linear-gradient(145deg,#091114 0%,#0d171b 58%,#101d21 100%);
+}
+.glass-rail,.glass-workspace,.glass-metric,.glass-panel,.glass-topbar { border-color:rgba(181,210,201,.10); box-shadow:0 20px 54px rgba(0,0,0,.18); backdrop-filter:none; }
+.glass-rail { background:rgba(12,24,28,.96); }
+.glass-workspace { background:rgba(10,20,24,.92); }
+.glass-topbar { background:rgba(14,27,31,.96); }
+.glass-nav button:hover,.glass-nav-bottom:hover { background:rgba(119,200,181,.08); color:#edf6f3; }
+.glass-nav button.active { background:#55c9b0; color:#071214; box-shadow:0 10px 26px rgba(85,201,176,.16); }
+.glass-search { background:rgba(255,255,255,.035); border-color:rgba(181,210,201,.10); color:#91a8a1; }
+.glass-search input { color:#edf6f3; }
+.glass-actions button,.glass-avatar { border-color:rgba(181,210,201,.12); background:rgba(255,255,255,.04); color:#edf6f3; }
+.glass-avatar { background:#55c9b0;color:#071214; }
+.glass-metric,.glass-panel { background:rgba(17,31,35,.92); }
+.glass-metric strong,.glass-panel h2,.glass-record strong { color:#edf6f3; }
+.glass-metric .glass-metric-head,.glass-trend,.glass-panel-head p,.glass-record span { color:#8da39d; }
+.glass-table { background:rgba(17,31,35,.92); }
+.glass-record { border-bottom-color:rgba(181,210,201,.08); }
 .glass-workspace { min-width: 0; min-height: calc(100svh - 24px); border-radius: 24px; padding: 18px; overflow: hidden; }
 .glass-topbar {
   min-height: 72px;
@@ -988,6 +1076,67 @@ footer {
   .dashboard-section { padding: 0 18px; }
   .stat-grid { grid-template-columns: repeat(2, 1fr); }
   .data-table article { grid-template-columns: 1fr; gap: 6px; }
+}
+.dashboard-shell {
+  --background:#0b1518;
+  --foreground:#edf6f3;
+  --muted-foreground:#8da39d;
+  --ring:#55c9b0;
+}
+.evee-card-folder-section {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-height: 330px;
+  margin: 14px 0 12px;
+  padding: 18px;
+  overflow: visible;
+  border: 1px solid rgba(181,210,201,.10);
+  border-radius: 22px;
+  background:
+    radial-gradient(circle at 82% 18%, rgba(85,201,176,.10), transparent 22%),
+    linear-gradient(145deg, rgba(11,21,24,.98), rgba(16,29,33,.96));
+  box-shadow: 0 20px 54px rgba(0,0,0,.18);
+}
+.evee-card-folder-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:2px 4px 4px; }
+.evee-card-folder-heading > div { display:grid; gap:4px; }
+.evee-card-folder-heading > div span { color:#67dfc2; font-size:8px; font-weight:900; letter-spacing:2px; }
+.evee-card-folder-heading h2 { margin:0; color:#edf6f3; font-size:18px; letter-spacing:-.5px; }
+.evee-card-folder-status { display:flex; align-items:center; gap:7px; color:#9fb3ad; font-size:9px; font-weight:800; letter-spacing:.8px; text-transform:uppercase; }
+.evee-card-folder-status i { width:7px;height:7px;border-radius:50%;background:#53d6b2;box-shadow:0 0 16px #53d6b2; }
+.evee-card-folder-stage { position:relative; min-height:250px; display:grid; place-items:center; }
+.evee-card-folder { width:min(520px,78%) !important; margin-top:8px; }
+.evee-card-folder-card { border-radius:14px !important; }
+.evee-card-action-menu { position:absolute; z-index:50; right:calc(50% - 260px); top:44px; width:170px; display:grid; gap:2px; padding:6px; border:1px solid rgba(181,210,201,.12); border-radius:12px; background:#101c20; box-shadow:0 18px 44px rgba(0,0,0,.34); }
+.evee-card-action-menu button { min-height:36px; border:0;border-radius:8px;background:transparent;color:#edf6f3;text-align:left;padding:8px 10px;font-size:11px;font-weight:700;cursor:pointer; }
+.evee-card-action-menu button:hover { background:rgba(85,201,176,.10);color:#67dfc2; }
+.evee-card-artwork { position:absolute;inset:0;display:block;overflow:hidden;background:linear-gradient(135deg,#303836 0%,#1d2728 48%,#0c1315 100%);color:#edf6f3; }
+.evee-card-contours { position:absolute;inset:0;width:100%;height:100%;color:#edf6f3; }
+.evee-card-art-glow { position:absolute;inset:0;background:radial-gradient(circle at 78% 8%,rgba(255,255,255,.12),transparent 32%); }
+.evee-card-art-copy { position:absolute;left:6%;top:8%;display:grid;gap:8px; }
+.evee-card-art-copy > span:first-child { color:rgba(237,246,243,.58);font-size:10px;font-weight:800;letter-spacing:.22em; }
+.evee-card-number-row { font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;letter-spacing:.13em; }
+.evee-card-number-visible,.evee-card-number-suffix { color:#edf6f3; }
+.evee-card-number { color:rgba(237,246,243,.68); }
+.evee-card-chip { position:absolute;top:8%;right:7%;width:13%;height:20%;overflow:hidden;border:1px solid rgba(0,0,0,.30);border-radius:18%;background:linear-gradient(135deg,#edf1ed 0%,#aebbb7 45%,#e2e8e5 100%); }
+.evee-card-chip i { position:absolute;background:rgba(0,0,0,.26); }
+.evee-card-chip i:nth-child(1) { inset:0 50% 0 auto;width:1px; }
+.evee-card-chip i:nth-child(2) { inset:33% 0 auto;height:1px; }
+.evee-card-chip i:nth-child(3) { inset:auto 0 33%;height:1px; }
+.evee-card-chip i:nth-child(4) { left:50%;top:50%;width:28%;height:34%;border:1px solid rgba(0,0,0,.24);border-radius:35%;transform:translate(-50%,-50%); }
+.evee-card-brand { position:absolute;left:6%;bottom:9%;display:flex;align-items:center;gap:8px;font-size:18px;font-weight:800;letter-spacing:-.04em; }
+.evee-card-brand i { width:10px;height:10px;transform:rotate(45deg);border-radius:2px;background:rgba(237,246,243,.86); }
+.evee-card-validity { position:absolute;right:7%;bottom:10%;display:flex;align-items:flex-end;gap:20px; }
+.evee-card-validity > span { display:flex;flex-direction:column;gap:3px; }
+.evee-card-validity small { color:rgba(237,246,243,.40);font-size:8px;font-weight:700;letter-spacing:.16em; }
+.evee-card-validity strong,.evee-card-code { color:rgba(237,246,243,.92);font-size:11px;font-weight:700; }
+@media (max-width:760px) {
+  .evee-card-folder-section { min-height:280px;padding:12px; }
+  .evee-card-folder-heading h2 { font-size:16px; }
+  .evee-card-folder-status { display:none; }
+  .evee-card-folder-stage { min-height:220px; }
+  .evee-card-folder { width:min(96%,430px) !important; }
+  .evee-card-action-menu { right:12px;top:28px; }
 }
 
 /* ---------- REDUCED MOTION ---------- */

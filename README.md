@@ -28,8 +28,10 @@ php artisan migrate:fresh --seed
 php artisan serve
 ```
 
+The commands above are for local development only. Never run `migrate:fresh` against a production database.
+
 Default API base: `http://127.0.0.1:8000/api/v1`
 
 ## Seeded admin
 
-Set `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PHONE` and `SEED_ADMIN_PASSWORD` before seeding to use controlled credentials. The seeder supplies environment-based defaults for local development only.
+The seeder does not provide default admin credentials. To create a local test admin, set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` explicitly before seeding. The seeder will not create admin accounts in production. For the first production administrator, use the interactive `php artisan evee:provision-admin` command from the Railway service terminal; see [docs/ADMIN_AUTHENTICATION.md](docs/ADMIN_AUTHENTICATION.md).
