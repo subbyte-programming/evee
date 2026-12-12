@@ -1,0 +1,17 @@
+# EVEE Phase 5 Page Verification
+
+| Page | UI | API | CRUD | Browser | Responsive | Status |
+|---|---|---|---|---|---|---|
+| Dashboard | PASS | PASS | N/A | NOT TESTED | NOT TESTED | PARTIAL |
+| Products | PASS | PASS | PARTIAL | NOT TESTED | NOT TESTED | PARTIAL |
+| Categories | PASS | PASS | PARTIAL | NOT TESTED | NOT TESTED | PARTIAL |
+| Services | PASS | PASS | PARTIAL | NOT TESTED | NOT TESTED | PARTIAL |
+| Bookings | PASS | PASS | PARTIAL | NOT TESTED | NOT TESTED | PARTIAL |
+| Quotations | PASS | PASS | PARTIAL | NOT TESTED | NOT TESTED | PARTIAL |
+| Sales/Orders | PASS | PASS | NOT TESTED | NOT TESTED | NOT TESTED | PARTIAL |
+| Inventory | PASS | PASS | PASS | NOT TESTED | NOT TESTED | PARTIAL |
+| Customers | PASS | PASS | NOT TESTED | NOT TESTED | NOT TESTED | PARTIAL |
+| Users/Staff | PASS | PASS | PARTIAL | NOT TESTED | NOT TESTED | PARTIAL |
+| Website Media | PASS | PASS | PASS | NOT TESTED | NOT TESTED | PARTIAL |
+| Reports | PARTIAL | PASS | N/A | NOT TESTED | NOT TESTED | PARTIAL |
+| Settings | PASS | PASS | PARTIAL | NOT TESTED | NOT TESTED | PARTIAL |

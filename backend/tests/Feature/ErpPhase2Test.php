@@ -15,9 +15,10 @@ class ErpPhase2Test extends TestCase
         $this->seed();
         $login = $this->postJson('/api/v1/auth/login', [
             'email' => 'admin@evee.local',
-            'password' => 'ChangeMe123!',
+            'password' => env('SEED_ADMIN_PASSWORD'),
         ]);
         $login->assertOk();
+
         return $login->json('data.token');
     }
 
@@ -36,7 +37,7 @@ class ErpPhase2Test extends TestCase
             'updated_at' => now(),
         ]);
 
-        $response = $this->withHeader('Authorization', 'Bearer ' . $token)
+        $response = $this->withHeader('Authorization', 'Bearer '.$token)
             ->postJson('/api/v1/admin/sales', [
                 'customer_name' => 'Test Customer',
                 'phone' => '03111222333',
@@ -69,7 +70,7 @@ class ErpPhase2Test extends TestCase
             'updated_at' => now(),
         ]);
 
-        $this->withHeader('Authorization', 'Bearer ' . $token)
+        $this->withHeader('Authorization', 'Bearer '.$token)
             ->postJson('/api/v1/admin/sales', [
                 'customer_name' => 'Test Customer',
                 'phone' => '03111222333',
@@ -84,7 +85,7 @@ class ErpPhase2Test extends TestCase
         $token = $this->adminToken();
         $categoryId = DB::table('expense_categories')->where('slug', 'rent')->value('id');
 
-        $this->withHeader('Authorization', 'Bearer ' . $token)
+        $this->withHeader('Authorization', 'Bearer '.$token)
             ->postJson('/api/v1/admin/expenses', [
                 'expense_category_id' => $categoryId,
                 'description' => 'Workshop rent',
@@ -113,7 +114,7 @@ class ErpPhase2Test extends TestCase
             'updated_at' => now(),
         ]);
 
-        $this->withHeader('Authorization', 'Bearer ' . $token)
+        $this->withHeader('Authorization', 'Bearer '.$token)
             ->postJson('/api/v1/admin/purchases', [
                 'supplier_id' => $supplierId,
                 'items' => [['product_id' => $productId, 'quantity' => 3, 'unit_cost' => 15000]],

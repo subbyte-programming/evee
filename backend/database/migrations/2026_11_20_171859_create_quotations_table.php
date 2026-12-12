@@ -11,16 +11,18 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('quotations', function (Blueprint $table) {
-            $table->id();
-            $table->string('reference')->unique();
-            $table->foreignId('appointment_id')->constrained()->cascadeOnDelete();
-            $table->decimal('subtotal',12,2);
-            $table->decimal('tax',12,2)->default(0);
-            $table->decimal('total',12,2);
-            $table->string('status')->default('draft');
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('quotations')) {
+            Schema::create('quotations', function (Blueprint $table) {
+                $table->id();
+                $table->string('reference')->unique();
+                $table->foreignId('appointment_id')->constrained()->cascadeOnDelete();
+                $table->decimal('subtotal', 12, 2);
+                $table->decimal('tax', 12, 2)->default(0);
+                $table->decimal('total', 12, 2);
+                $table->string('status')->default('draft');
+                $table->timestamps();
+            });
+        }
     }
 
     /**

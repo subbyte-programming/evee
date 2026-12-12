@@ -16,7 +16,7 @@ class PhaseThreeTest extends TestCase
         return DB::table('products')->insertGetId([
             'name' => 'EVEE Test Scooter',
             'slug' => $slug,
-            'sku' => 'EV-PT-' . strtoupper(substr($slug, -4)),
+            'sku' => 'EV-PT-'.strtoupper(substr($slug, -4)),
             'description' => 'Test electric mobility product.',
             'price' => 250000,
             'stock' => $stock,
@@ -53,7 +53,7 @@ class PhaseThreeTest extends TestCase
         ]);
 
         $this->getJson('/api/v1/categories')->assertOk();
-        $this->getJson('/api/v1/products/' . $productId)->assertOk();
+        $this->getJson('/api/v1/products/'.$productId)->assertOk();
 
         $sessionId = 'phase-three-session';
         $this->postJson('/api/v1/cart/items', [
@@ -139,8 +139,8 @@ class PhaseThreeTest extends TestCase
             'password' => 'Password123!',
         ]);
         $token = $login->json('data.token');
-        $this->withHeader('Authorization', 'Bearer ' . $token)
-            ->getJson('/api/v1/customer/orders/' . $orderId)
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/v1/customer/orders/'.$orderId)
             ->assertNotFound();
 
         $this->assertDatabaseHas('orders', ['id' => $orderId, 'customer_id' => $customerOneId]);
@@ -202,11 +202,11 @@ class PhaseThreeTest extends TestCase
         $this->seed();
         $login = $this->postJson('/api/v1/auth/login', [
             'email' => 'admin@evee.local',
-            'password' => 'ChangeMe123!',
+            'password' => env('SEED_ADMIN_PASSWORD'),
         ]);
         $token = $login->json('data.token');
 
-        $this->withHeader('Authorization', 'Bearer ' . $token)
+        $this->withHeader('Authorization', 'Bearer '.$token)
             ->putJson('/api/v1/customer/password', [
                 'current_password' => 'wrong-password',
                 'password' => 'NewPassword123!',
@@ -228,7 +228,7 @@ class PhaseThreeTest extends TestCase
             'preferred_time' => '09:00',
         ])->assertCreated();
 
-        $response = $this->getJson('/api/v1/bookings/availability?date=' . now()->addDay()->toDateString());
+        $response = $this->getJson('/api/v1/bookings/availability?date='.now()->addDay()->toDateString());
         $response->assertOk();
         $this->assertNotContains('09:00', $response->json('data.available_slots'));
     }
@@ -238,13 +238,13 @@ class PhaseThreeTest extends TestCase
         $this->seed();
         $login = $this->postJson('/api/v1/auth/login', [
             'email' => 'admin@evee.local',
-            'password' => 'ChangeMe123!',
+            'password' => env('SEED_ADMIN_PASSWORD'),
         ]);
         $token = $login->json('data.token');
 
         foreach (['csv', 'pdf', 'xlsx'] as $format) {
-            $this->withHeader('Authorization', 'Bearer ' . $token)
-                ->get('/api/v1/admin/reports/export?type=sales&format=' . $format)
+            $this->withHeader('Authorization', 'Bearer '.$token)
+                ->get('/api/v1/admin/reports/export?type=sales&format='.$format)
                 ->assertOk();
         }
     }
