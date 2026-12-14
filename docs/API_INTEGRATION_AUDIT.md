@@ -29,6 +29,7 @@ The Railway CORS preflight for `https://evee-taupe.vercel.app` returned 204 and 
 ## Integration gaps
 
 - The stable production frontend and API are reachable; current public catalog/media collections are empty, not API failures.
+- Commit `5a542df` is pushed to `main`, but the live Vercel site still serves the previous JS asset (`index-BshJblXM.js`); the local build contains `index-BpuQzYvD.js`. The new dashboard guard is therefore not yet active in production.
 - A separate Vercel preview deployment logs `Production API is not configured`; its `VITE_API_BASE_URL` is absent or not effective for that deployment.
 - Do not point all previews at the production API without owner approval; previews may contain code capable of production writes. Prefer a staging API.
 - Protected admin CRUD, bookings and media writes were not exercised in production. Local integration tests use an isolated in-memory SQLite database.

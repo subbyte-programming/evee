@@ -18,7 +18,7 @@
 | Bookings | API available; production writes not tested | Public booking creation and protected admin booking APIs exist. | Test only in staging or with an explicitly approved test record. |
 | Website media | Public read works; writes not tested | Public endpoint returned HTTP 200 with zero active media. Admin media writes remain protected. | Verify persistent storage and test in staging. |
 | User management | API/UI partial; production not tested | Protected staff management exists; owner credentials are required for browser verification. | Test role/status changes with an approved account. |
-| Deployment | Live endpoints reachable; new fix not yet deployed | Railway API is online. Stable Vercel site is reachable. A separate Vercel preview deployment reports missing `VITE_API_BASE_URL`. | Deploy the reviewed `main` change; decide whether previews should target staging or production API. |
+| Deployment | Railway pass; Vercel update pending | Railway production reports success and is Online. Vercel remains reachable but still serves the pre-fix asset; the production deployment list has no entry for the pushed commit. A preview deployment reports missing `VITE_API_BASE_URL`. | Restore Vercel project access and deploy commit `5a542df` to Production; decide whether previews should target staging or production API. |
 
 ## Browser checks
 
@@ -26,11 +26,11 @@ The stable Vercel homepage, vehicles, services, booking and login pages were loa
 
 ## Confirmed local change
 
-`/dashboard` and `/dashboard/:section` previously rendered the admin workspace when `evee_token` was absent. This exposed static admin presentation to unauthenticated visitors even though backend API authorization correctly returned 401. The local frontend now redirects such requests to `/login`. Server-side Sanctum and role checks remain authoritative.
+`/dashboard` and `/dashboard/:section` previously rendered the admin workspace when `evee_token` was absent. This exposed static admin presentation to unauthenticated visitors even though backend API authorization correctly returned 401. The frontend now redirects such requests to `/login`; this fix is committed and pushed as `5a542df`, but is not yet live on Vercel. Server-side Sanctum and role checks remain authoritative.
 
 ## Known gaps
 
 - Production admin login, logout, authenticated modules, database writes and mail delivery are unverified without owner credentials and environment access.
 - The production catalog and active media are empty; no fake records were added.
-- The browser resize sweep and full public-page interaction suite remain unexecuted in this session.
+- Full interaction/accessibility coverage and authenticated admin responsive checks remain unexecuted.
 - The preview deployment lacks `VITE_API_BASE_URL`. Pointing previews at production may enable production writes from preview code; choose a staging API or explicitly approve that configuration.
