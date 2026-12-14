@@ -4,14 +4,14 @@ This section supersedes earlier status tables below for checks repeated on 2026-
 
 | Requirement | Status | Evidence |
 |---|---|---|
-| Stable Vercel frontend reachable | PASS, OLD VERSION | Production root returns HTTP 200; `/dashboard` still serves the pre-fix admin shell. |
+| Stable Vercel frontend reachable | PASS | Production root returns HTTP 200; the current bundle is `/assets/index-CDF3RhHp.js`. |
 | Railway backend reachable | PASS | Root and `/api/v1/health` returned HTTP 200. |
 | Public API reads | PASS — EMPTY DATA | Categories/products/services/media returned HTTP 200 with zero records. |
 | Production database | PARTIAL | Railway shows MySQL Online and application-backed reads succeeded; direct DB/schema/migration verification was unavailable. |
 | Production database writes | BLOCKED | No production writes attempted; use staging or explicit test-data authorization. |
 | Admin login/logout | BLOCKED | No approved credentials supplied; production login was not attempted. |
 | Anonymous protected API | PASS | `/api/v1/admin/dashboard` returned HTTP 401 without a token. |
-| Anonymous dashboard route | FIXED AND PUSHED; VERCEL PENDING | Local browser confirmed `/dashboard` and `/dashboard/products` redirect to `/login`; the live deployment still serves the previous bundle. |
+| Anonymous dashboard route | FIXED, PUSHED, LIVE VERIFIED | Local and production browser checks confirmed `/dashboard` redirects to `/login` without a token. |
 | Frontend lint/tests/build | PASS | `npm run lint`, `npm test -- --run` (5 tests), and `npm run build` passed. |
 | Backend tests | PASS | 33 tests / 182 assertions passed after resetting stale PHP CLI OPcache. |
 | Local migration status | PASS — SQLITE ONLY | Local SQLite reported all listed migrations as Ran; this is not production migration evidence. |
@@ -21,11 +21,11 @@ This section supersedes earlier status tables below for checks repeated on 2026-
 | Dependency audit | PARTIAL | `npm audit`: 0 vulnerabilities. Composer audit reports a medium dev-only Pint advisory; patched releases require PHP ^8.3 while the project floor is ^8.2. |
 | GitHub push | PASS | Commit `5a542df9f37c80ee5524e1607c2d2f3af32c379b` pushed to `origin/main`. |
 | Railway deployment | PASS | The active `zestful-analysis - evee` Railway status check succeeded; service is Online. |
-| Vercel production deployment | BLOCKED | No deployment for `5a542df` is listed; live site still serves `index-BshJblXM.js`. Vercel build settings redirected to login. |
+| Vercel production behavior | PASS; SOURCE REVISION UNCONFIRMED | The live dashboard route redirects unauthenticated visitors to `/login`; Vercel build settings redirected to login, preventing source-revision verification. |
 
-Root cause fixed in code: dashboard routes rendered the admin shell and a static identity card for unauthenticated visitors. Dashboard routes now redirect to login when no bearer token is stored. The fix is pushed, but Vercel has not deployed it; backend authentication and role checks remain enabled.
+Root cause fixed: dashboard routes rendered the admin shell and a static identity card for unauthenticated visitors. Dashboard routes now redirect to login when no bearer token is stored; production browser verification confirmed the redirect. Backend authentication and role checks remain enabled.
 
-Production data is not fabricated. Public API collections are currently empty. Production writes, authenticated admin workflows, direct MySQL checks, reset-email delivery, full responsive sweeps, and the new deployment remain unverified. See [PRODUCTION_AUDIT.md](./PRODUCTION_AUDIT.md), [DATABASE_VERIFICATION.md](./DATABASE_VERIFICATION.md), [AUTHENTICATION_VERIFICATION.md](./AUTHENTICATION_VERIFICATION.md), [API_INTEGRATION_AUDIT.md](./API_INTEGRATION_AUDIT.md), and [DEPLOYMENT_REPORT.md](./DEPLOYMENT_REPORT.md).
+Production data is not fabricated. Public API collections are currently empty. Production writes, authenticated admin workflows, direct MySQL checks, reset-email delivery, full responsive sweeps, and the exact Vercel deployment source revision remain unverified. See [PRODUCTION_AUDIT.md](./PRODUCTION_AUDIT.md), [DATABASE_VERIFICATION.md](./DATABASE_VERIFICATION.md), [AUTHENTICATION_VERIFICATION.md](./AUTHENTICATION_VERIFICATION.md), [API_INTEGRATION_AUDIT.md](./API_INTEGRATION_AUDIT.md), and [DEPLOYMENT_REPORT.md](./DEPLOYMENT_REPORT.md).
 
 ---
 

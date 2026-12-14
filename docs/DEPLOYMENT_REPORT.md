@@ -8,10 +8,10 @@
 |---|---|---|
 | Railway backend | ONLINE / NEW COMMIT CHECK PASS | The `zestful-analysis - evee` status check for commit `5a542df` reported success; service and health endpoint are Online/HTTP 200. |
 | Railway MySQL | ONLINE (dashboard) | Shared Railway project canvas showed MySQL Online. Direct migration/log/database verification was not available. |
-| Vercel stable frontend | REACHABLE; NEW COMMIT NOT DEPLOYED | `https://evee-taupe.vercel.app/` returns HTTP 200, but serves `index-BshJblXM.js`, not the locally built `index-BpuQzYvD.js`. Its deployment list remains at commit `863d1d0`. |
+| Vercel stable frontend | REACHABLE; DASHBOARD GUARD VERIFIED | Follow-up browser check of `/dashboard` without a token redirected to `/login`; the site serves `/assets/index-CDF3RhHp.js`. Exact deployment source revision was not independently confirmed. |
 | Stable frontend → Railway | PASS for public GETs | Browser-origin API GETs and CORS checks succeeded. Public lists are empty. |
 | Vercel preview deployment | CONFIGURATION ISSUE | `evee-560nccnx1-subbyte-programmers-projects.vercel.app` reports that `VITE_API_BASE_URL` is not configured. |
-| New anonymous-dashboard guard | PUSHED; PRODUCTION PENDING | Commit `5a542df` is on `origin/main`; local browser redirect test passes, but the live bundle is unchanged. |
+| New anonymous-dashboard guard | PUSHED; LIVE BEHAVIOR VERIFIED | Commit `5a542df` is on `origin/main`; local and production browser checks confirmed `/dashboard` redirects to `/login` without a token. |
 
 ## Local checks
 
@@ -28,6 +28,6 @@
 - No Railway or Vercel environment settings were changed.
 - No production database writes, authenticated login attempts, or protected operations were performed.
 - The Railway check for the active `zestful-analysis` project succeeded. A separate GitHub status context, `wonderful-expression - evee`, failed against a different Railway project; confirm whether that integration is stale before acting on it.
-- Vercel's connected-repository settings showed `subbyte-programming/evee`, but no deployment for `5a542df` appeared and the live asset remains old. Attempting to inspect Vercel build settings redirected to login, so manual production deployment could not be completed.
-- Owner action: restore Vercel access and deploy commit `5a542df` to Production. Verify the Production `VITE_API_BASE_URL` remains the Railway `/api/v1` URL. Do not point previews at production without choosing and approving the target.
+- The stable Vercel route now demonstrates the fix. Vercel settings redirected to login, so the exact deployment source revision and build settings could not be confirmed.
+- Owner action: restore Vercel access to verify deployment provenance and confirm the Production `VITE_API_BASE_URL` remains the Railway `/api/v1` URL. Do not point previews at production without choosing and approving the target.
 - Resolve the preview API setting using either a dedicated staging API or explicit owner approval to connect previews to production. Never put secrets in `VITE_*` variables.

@@ -21,7 +21,7 @@
 | Login throttling | PASS (local tests) | Tests verify the configured limit returns 429 after repeated login attempts. |
 | Password reset/token revocation | PASS (local tests) | Tests check generic reset responses and old-token invalidation. Production mail delivery is not verified. |
 | Admin provisioning | PASS (implementation reviewed) | `evee:provision-admin` is interactive, accepts a secret password without echo, enforces a 12-character minimum and refuses a second privileged account. It was not run. |
-| Frontend anonymous dashboard route | FIXED, PUSHED; PRODUCTION PENDING | `/dashboard` and nested dashboard routes now navigate to `/login` when no token is stored. Local browser verification confirmed the redirect; Vercel still serves the previous bundle. |
+| Frontend anonymous dashboard route | FIXED, PUSHED, LIVE VERIFIED | `/dashboard` now navigates to `/login` when no token is stored. Local and production browser checks confirmed the redirect. |
 | Production admin login/logout | BLOCKED | No owner-approved credentials or authenticated production browser session were supplied. No credential attempts were made. |
 | Production password reset email | NOT TESTED | Railway mail transport and reset-link delivery could not be inspected. |
 | Production database user/account state | NOT TESTED | No direct production DB access. |
