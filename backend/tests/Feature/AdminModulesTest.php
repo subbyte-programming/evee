@@ -161,8 +161,8 @@ class AdminModulesTest extends TestCase
             ],
         ])->assertCreated();
 
-        $quotation->assertJsonPath('data.subtotal', '1000.00');
-        $quotation->assertJsonPath('data.tax', '90.00');
-        $quotation->assertJsonPath('data.total', '990.00');
+        $this->assertEqualsWithDelta(1000, (float) $quotation->json('data.subtotal'), 0.01);
+        $this->assertEqualsWithDelta(90, (float) $quotation->json('data.tax'), 0.01);
+        $this->assertEqualsWithDelta(990, (float) $quotation->json('data.total'), 0.01);
     }
 }

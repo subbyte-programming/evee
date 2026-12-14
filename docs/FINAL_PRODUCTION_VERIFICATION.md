@@ -1,3 +1,32 @@
+# Current verification update — 2026-12-14
+
+This section supersedes earlier status tables below for checks repeated on 2026-12-14.
+
+| Requirement | Status | Evidence |
+|---|---|---|
+| Stable Vercel frontend reachable | PASS | Production root returned HTTP 200; shared `/dashboard` page rendered. |
+| Railway backend reachable | PASS | Root and `/api/v1/health` returned HTTP 200. |
+| Public API reads | PASS — EMPTY DATA | Categories/products/services/media returned HTTP 200 with zero records. |
+| Production database | PARTIAL | Railway shows MySQL Online and application-backed reads succeeded; direct DB/schema/migration verification was unavailable. |
+| Production database writes | BLOCKED | No production writes attempted; use staging or explicit test-data authorization. |
+| Admin login/logout | BLOCKED | No approved credentials supplied; production login was not attempted. |
+| Anonymous protected API | PASS | `/api/v1/admin/dashboard` returned HTTP 401 without a token. |
+| Anonymous dashboard route | FIXED LOCALLY | Local browser confirmed `/dashboard` and `/dashboard/products` redirect to `/login`; deployment pending. |
+| Frontend lint/tests/build | PASS | `npm run lint`, `npm test -- --run` (5 tests), and `npm run build` passed. |
+| Backend tests | PASS | 33 tests / 182 assertions passed after resetting stale PHP CLI OPcache. |
+| Local migration status | PASS — SQLITE ONLY | Local SQLite reported all listed migrations as Ran; this is not production migration evidence. |
+| Production CORS | PASS | Production browser GETs succeeded; preflight allowed `https://evee-taupe.vercel.app`. |
+| Public responsive sweep | PASS — NO HORIZONTAL OVERFLOW | Homepage, vehicles, services, booking and login checked at 375, 390, 768, 1024 and 1440 px. |
+| Vercel preview configuration | BLOCKED | A preview deployment reports missing `VITE_API_BASE_URL`; no setting change was made because production-vs-staging target needs owner approval. |
+| Dependency audit | PARTIAL | `npm audit`: 0 vulnerabilities. Composer audit reports a medium dev-only Pint advisory; patched releases require PHP ^8.3 while the project floor is ^8.2. |
+| Deployment / GitHub push | PENDING | Local changes are not yet deployed or pushed. |
+
+Root cause fixed locally: dashboard routes rendered the admin shell and a static identity card for unauthenticated visitors. Dashboard routes now redirect to login when no bearer token is stored. Backend authentication and role checks remain enabled.
+
+Production data is not fabricated. Public API collections are currently empty. Production writes, authenticated admin workflows, direct MySQL checks, reset-email delivery, full responsive sweeps, and the new deployment remain unverified. See [PRODUCTION_AUDIT.md](./PRODUCTION_AUDIT.md), [DATABASE_VERIFICATION.md](./DATABASE_VERIFICATION.md), [AUTHENTICATION_VERIFICATION.md](./AUTHENTICATION_VERIFICATION.md), [API_INTEGRATION_AUDIT.md](./API_INTEGRATION_AUDIT.md), and [DEPLOYMENT_REPORT.md](./DEPLOYMENT_REPORT.md).
+
+---
+
 # EVEE Final Production Verification
 
 **Verification date:** 2026-12-10

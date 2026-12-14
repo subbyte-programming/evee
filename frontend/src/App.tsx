@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion'
 import {
   BatteryCharging, CalendarCheck, ChevronRight, CircleGauge, Menu, Phone,
@@ -2806,6 +2806,12 @@ function App() {
   return <BrowserRouter><AppShell /></BrowserRouter>
 }
 
+function AdminDashboardRoute() {
+  return localStorage.getItem('evee_token')
+    ? <DashboardPage />
+    : <Navigate to="/login" replace />
+}
+
 function NotFoundPage() {
   return (
     <main className="not-found-page" aria-labelledby="not-found-title">
@@ -2869,8 +2875,8 @@ function AppShell() {
         <Route path="/track" element={<TrackPage />} />
         <Route path="/contact" element={<ContactPage />} />
         <Route path="/login" element={<LoginPage />} />
-        <Route path="/dashboard" element={<DashboardPage />} />
-        <Route path="/dashboard/:section" element={<DashboardPage />} />
+        <Route path="/dashboard" element={<AdminDashboardRoute />} />
+        <Route path="/dashboard/:section" element={<AdminDashboardRoute />} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
       {!isDashboard && (
